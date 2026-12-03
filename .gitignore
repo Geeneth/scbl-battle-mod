@@ -1,0 +1,8 @@
+spike/
+brain/matches/
+mod/build/
+mod/.gradle/
+.gradle/
+__pycache__/
+.superpowers/
+.DS_Store
