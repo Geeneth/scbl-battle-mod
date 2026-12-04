@@ -215,6 +215,54 @@ def test_models_ship_scbl10_fighters():
         assert cfg["name"], mid
 
 
+def test_redirect_never_forwards_key():
+    # MOD-20: endpoint A answers 302 to B (another origin). The key must never reach B,
+    # and a redirect counts as a model error, so the brain falls back to random.
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    seen = []
+
+    class Other(BaseHTTPRequestHandler):
+        def _any(self):
+            seen.append((self.command, self.headers.get("Authorization")))
+            out = json.dumps({"choices": [{"message": {"content": '{"choice": "move 1"}'}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+        do_GET = do_POST = _any
+        def log_message(self, *a):
+            pass
+
+    other = ThreadingHTTPServer(("127.0.0.1", 0), Other)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    target = f"http://127.0.0.1:{other.server_address[1]}/v1/chat/completions"
+
+    class Redir(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        def log_message(self, *a):
+            pass
+
+    redir = ThreadingHTTPServer(("127.0.0.1", 0), Redir)
+    threading.Thread(target=redir.serve_forever, daemon=True).start()
+    brain.MODELS["redir"] = {"name": "Redir", "base_url": f"http://127.0.0.1:{redir.server_address[1]}/redir",
+                             "model": "stub", "api_key_env": "SCBL_TEST_FAKE_KEY"}
+    os.environ["SCBL_TEST_FAKE_KEY"] = "fake-key-not-real"
+    try:
+        status, body = decide(model="redir", match_id="redirect")
+    finally:
+        os.environ.pop("SCBL_TEST_FAKE_KEY", None)
+        brain.MODELS.pop("redir", None)
+        other.shutdown()
+        redir.shutdown()
+    assert seen == [], seen  # the other origin got no request at all, so never the key
+    assert status == 200 and body["choice"] in LEGAL and body["fallback"] is True, body
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):

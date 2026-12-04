@@ -37,6 +37,15 @@ def _secret() -> str:
     return os.environ.get("SCBL_BRIDGE_SECRET", "")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect, so a model's key only ever goes to its configured base_url."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # urllib then raises HTTPError for the 3xx: a model error, so decide() falls back
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
     """POST to an OpenAI-compatible /chat/completions and return the reply text."""
     _usage.value = None
@@ -49,7 +58,7 @@ def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
     body = json.dumps({"model": cfg["model"], "messages": messages}).encode()
     req = urllib.request.Request(cfg["base_url"].rstrip("/") + "/chat/completions", data=body,
                                  headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout_s) as r:
+    with _opener.open(req, timeout=timeout_s) as r:
         data = json.loads(r.read())
     _usage.value = data.get("usage")
     return data["choices"][0]["message"]["content"]
