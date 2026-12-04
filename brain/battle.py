@@ -31,11 +31,16 @@ def _switch_label(mon: dict) -> str:
 
 
 def _switches(request: dict) -> list[tuple[str, str]]:
+    team = request.get("side", {}).get("pokemon", [])
+    # Revival Blessing: the active Pokémon is "reviving", so Showdown only accepts a fainted one.
+    reviving = any(mon.get("active") and mon.get("reviving") for mon in team)
     out = []
-    for i, mon in enumerate(request.get("side", {}).get("pokemon", []), start=1):
-        if mon.get("active") or str(mon.get("condition", "")).endswith(" fnt"):
+    for i, mon in enumerate(team, start=1):
+        fainted = str(mon.get("condition", "")).endswith(" fnt")
+        if mon.get("active") or fainted != reviving:
             continue
-        out.append((f"switch {i}", _switch_label(mon)))
+        label = _switch_label(mon) + (" (fainted, revive it)" if fainted else "")
+        out.append((f"switch {i}", label))
     return out
 
 

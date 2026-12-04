@@ -120,6 +120,18 @@ def test_messages_last_60_log_lines():
     text = build_messages(req, log, "p1", legal_options(req))[-1]["content"]
     assert "line 99" in text and "line 40" in text and "line 39" not in text
 
+def test_revival_blessing_offers_only_fainted_bench():
+    # MOD-19: the request Showdown sends after Pawmot uses Revival Blessing.
+    req = {"forceSwitch": [True], "side": {"pokemon": [
+        {"ident": "p1: Pawmot", "details": "Pawmot, L50", "condition": "100/100", "active": True, "reviving": True},
+        {"ident": "p1: Snorlax", "details": "Snorlax, L50", "condition": "0 fnt"},
+        {"ident": "p1: Gengar", "details": "Gengar, L50", "condition": "50/100"}]}}
+    opts = legal_options(req)
+    assert [c for c, _ in opts] == ["switch 2"], opts
+    assert "Snorlax" in opts[0][1] and "fainted" in opts[0][1]
+    req["side"]["pokemon"][0]["reviving"] = False  # an ordinary forced switch still skips the fainted
+    assert [c for c, _ in legal_options(req)] == ["switch 3"]
+
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
