@@ -182,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length) or b"null")
             if not isinstance(body, dict):
                 raise ValueError("body must be a JSON object")
-        except ValueError:
+        except (ValueError, RecursionError):  # deeply nested JSON raises RecursionError, not ValueError
             return self._send(400, {"error": "bad json"})
         try:
             reply = route(body)

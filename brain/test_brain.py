@@ -216,6 +216,18 @@ def test_bad_content_length_is_400():
     assert _raw_post(b"-1", token="wrong").startswith(b"HTTP/1.0 401")  # still needs the bearer
 
 
+def test_deeply_nested_json_is_400():
+    deep = b"[" * 100000 + b"]" * 100000  # under MAX_BODY; json.loads raises RecursionError, not ValueError
+    req = urllib.request.Request(BASE + "/decide", data=deep, method="POST",
+                                 headers={"Authorization": "Bearer test"})
+    try:
+        urllib.request.urlopen(req, timeout=10)
+        assert False, "expected 400"
+    except urllib.error.HTTPError as e:
+        assert e.code == 400 and json.loads(e.read()) == {"error": "bad json"}
+    assert call("/health")[0] == 200  # the server still answers afterwards
+
+
 def test_models_ship_scbl10_fighters():
     slugs = {
         "claude-sonnet": "anthropic/claude-sonnet-5.5",
