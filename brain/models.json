@@ -1,0 +1,5 @@
+{
+  "claude-sonnet": {"name": "Claude Sonnet 5.5", "base_url": "https://openrouter.ai/api/v1",
+                    "model": "anthropic/claude-sonnet-5.5", "api_key_env": "OPENROUTER_API_KEY"},
+  "random": {"name": "Random", "random": true}
+}
