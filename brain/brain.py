@@ -146,13 +146,16 @@ def result(body: dict) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, status: int, obj) -> None:
+    def _send(self, status: int, obj, headers: dict | None = None) -> None:
         data = json.dumps(obj).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":  # a HEAD reply never carries a body
+            self.wfile.write(data)
 
     def _authorized(self) -> bool:
         got = self.headers.get("Authorization", "")
@@ -190,6 +193,16 @@ class Handler(BaseHTTPRequestHandler):
             sys.stderr.write(f"{self.path} failed: {type(e).__name__}\n")
             return self._send(500, {"error": "internal"})
         self._send(200, reply)
+
+    def _other_method(self):  # any method but GET/POST: auth first (invariant 5), then a JSON 405
+        if not self._authorized():
+            return self._send(401, {"error": "unauthorized"})
+        self._send(405, {"error": "method not allowed"}, {"Allow": "GET, POST"})
+
+    def __getattr__(self, name):  # handle_one_request looks up do_<METHOD>; without this, unknown ones get an HTML 501
+        if name.startswith("do_"):
+            return self._other_method
+        raise AttributeError(name)
 
     def log_message(self, fmt, *args):  # default logs to stderr; keep it, it never includes headers
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
