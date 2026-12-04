@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "scbl_bridge",
+  "version": "${version}",
+  "name": "SCBL Battle Bridge",
+  "description": "AI models battle as Cobblemon NPC trainers.",
+  "environment": "server",
+  "entrypoints": { "main": ["scbl.bridge.ScblBridge"] },
+  "depends": { "fabricloader": "*", "fabric-api": "*", "cobblemon": "*", "minecraft": "1.21.1" }
+}

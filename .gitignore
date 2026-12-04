@@ -6,3 +6,4 @@ mod/.gradle/
 __pycache__/
 .superpowers/
 .DS_Store
+.server/

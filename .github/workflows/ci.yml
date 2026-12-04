@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [develop, main]
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: mod/**/*.gradle*
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: scripts/test.sh
+
+  locked:
+    name: Locked files guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No edits to locked files without approval
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'locked-change-approved')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # New files are fine; changing, renaming or deleting existing ones is not.
+          changed=$(git diff --name-status --no-renames "$BASE"...HEAD -- docs/invariants.md tests/locked | grep -v '^A' || true)
+          if [ -n "$changed" ]; then
+            echo "::error::Locked files changed without the locked-change-approved label:"
+            echo "$changed"
+            exit 1
+          fi
+          echo "no locked files changed"
