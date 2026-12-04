@@ -193,6 +193,29 @@ def test_bad_json_is_400():
         assert e.code == 400
 
 
+def _raw_post(content_length, token="test"):
+    """Raw POST /decide that keeps the socket open, like the playtest repro; returns the status line."""
+    import socket
+    s = socket.create_connection(("127.0.0.1", SERVER.server_address[1]))
+    s.settimeout(3)
+    try:
+        s.sendall(b"POST /decide HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + token.encode()
+                  + b"\r\nContent-Length: " + content_length + b"\r\n\r\n{}")
+        try:
+            return s.recv(200).split(b"\r\n", 1)[0]
+        except socket.timeout:
+            return b"no reply: handler thread blocked"
+    finally:
+        s.close()
+
+
+def test_bad_content_length_is_400():
+    for cl in (b"-1", b"-100", b"abc", b"1.5", b""):
+        line = _raw_post(cl)
+        assert line.startswith(b"HTTP/1.0 400"), (cl, line)
+    assert _raw_post(b"-1", token="wrong").startswith(b"HTTP/1.0 401")  # still needs the bearer
+
+
 def test_models_ship_scbl10_fighters():
     slugs = {
         "claude-sonnet": "anthropic/claude-sonnet-5.5",
