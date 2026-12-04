@@ -73,3 +73,102 @@ def parse_choice(text: str, legal: list[str]) -> str | None:
         return None
     choice = " ".join(obj["choice"].lower().split())
     return choice if choice in legal else None
+
+
+_IDENT = re.compile(r"^(p[1-4])[a-z]?: (.+)$")
+
+
+def _split_condition(cond: str) -> tuple[str, str | None]:
+    """'85/100 brn' -> ('85/100', 'brn'); '0 fnt' -> ('0', 'fnt'); '100/100' -> ('100/100', None)."""
+    parts = cond.split()
+    return (parts[0] if parts else "", parts[1] if len(parts) > 1 else None)
+
+
+def opponent_view(log: list[str], seat: str) -> dict[str, dict]:
+    """What the public log has revealed about the other seat's Pokémon, keyed by species.
+
+    Only Pokémon seen in a |switch| or |drag| line appear, so unrevealed ones never do.
+    """
+    view: dict[str, dict] = {}
+    names: dict[str, str] = {}  # in-battle name (may be a nickname) -> species
+    for line in log:
+        parts = line.split("|")
+        if len(parts) < 3:
+            continue
+        kind, m = parts[1], _IDENT.match(parts[2])
+        if not m or m.group(1) == seat:
+            continue
+        name = m.group(2)
+        if kind in ("switch", "drag") and len(parts) >= 5:
+            species = parts[3].split(",")[0]
+            names[name] = species
+            hp, status = _split_condition(parts[4])
+            mon = view.setdefault(species, {"hp": hp, "status": None, "fainted": False, "moves": []})
+            mon["hp"], mon["fainted"] = hp, status == "fnt"
+            mon["status"] = None if status == "fnt" else status
+            continue
+        mon = view.get(names.get(name, ""))
+        if mon is None:
+            continue  # never sent out: stays hidden
+        if kind in ("-damage", "-heal") and len(parts) >= 4:
+            hp, status = _split_condition(parts[3])
+            mon["hp"] = hp
+            if status == "fnt":
+                mon["fainted"] = True
+            elif status:
+                mon["status"] = status
+        elif kind == "-status" and len(parts) >= 4:
+            mon["status"] = parts[3]
+        elif kind == "-curestatus":
+            mon["status"] = None
+        elif kind == "faint":
+            mon["fainted"] = True
+        elif kind == "move" and len(parts) >= 4 and parts[3] not in mon["moves"]:
+            mon["moves"].append(parts[3])
+    return view
+
+
+SYSTEM_PROMPT = (
+    "You are playing a Pokémon Gen 9 singles battle (one active Pokémon per side, no Tera, Mega, "
+    "Dynamax or Z-moves). Each turn you get your team, what is known about the opponent, the recent "
+    "battle log and the list of legal options. Pick exactly one option.\n"
+    'Reply with only JSON: {"choice": "<one option, e.g. move 1 or switch 2>", '
+    '"reasoning": "<1-3 sentences>"}'
+)
+
+
+def _own_team(req: dict) -> list[str]:
+    lines = []
+    for i, mon in enumerate(req.get("side", {}).get("pokemon", []), start=1):
+        bits = [f"{i}. {mon.get('details', mon.get('ident', '?'))}", mon.get("condition", "")]
+        if mon.get("active"):
+            bits.append("(active)")
+        if mon.get("item"):
+            bits.append(f"item: {mon['item']}")
+        if mon.get("ability") or mon.get("baseAbility"):
+            bits.append(f"ability: {mon.get('ability') or mon.get('baseAbility')}")
+        if mon.get("moves"):
+            bits.append(f"moves: {', '.join(mon['moves'])}")
+        lines.append(" ".join(b for b in bits if b))
+    return lines
+
+
+def _opponent_lines(view: dict[str, dict]) -> list[str]:
+    lines = []
+    for species, mon in view.items():
+        state = "fainted" if mon["fainted"] else f"HP {mon['hp']}" + (f" {mon['status']}" if mon["status"] else "")
+        moves = f", moves seen: {', '.join(mon['moves'])}" if mon["moves"] else ""
+        lines.append(f"{species}: {state}{moves}")
+    return lines or ["(nothing revealed yet)"]
+
+
+def build_messages(req: dict, log: list[str], seat: str, options: list[tuple[str, str]]) -> list[dict]:
+    """OpenAI-style chat messages (system + user) for one decision."""
+    user = "\n".join([
+        "Your team:", *_own_team(req), "",
+        "Opponent (revealed so far):", *_opponent_lines(opponent_view(log, seat)), "",
+        "Recent battle log:", *(log[-60:] or ["(empty)"]), "",
+        "Legal options:", *(f"- {choice}: {label}" for choice, label in options), "",
+        'Answer with only the JSON object, using the option text (like "move 1") as the choice.',
+    ])
+    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]

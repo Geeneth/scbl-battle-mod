@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from battle import legal_options, parse_choice
+from battle import build_messages, legal_options, opponent_view, parse_choice
 
 MON = lambda name, active=False, cond="100/100": {"ident": f"p1: {name}", "details": f"{name}, L50", "condition": cond, "active": active}
 MOVES = [{"move": "Fire Spin", "id": "firespin", "pp": 15, "maxpp": 15, "disabled": False},
@@ -79,6 +79,46 @@ def test_parse_odd_input():
     assert parse_choice('', legal) is None
     assert parse_choice(None, legal) is None
     assert parse_choice('{"choice": "move 1 terastallize"}', legal) is None
+
+
+LOG = ["|switch|p2a: Snorlax|Snorlax, L50, M|100/100", "|move|p2a: Snorlax|Amnesia|p2a: Snorlax",
+       "|-damage|p2a: Snorlax|85/100|[from] move: Fire Spin", "|-status|p2a: Snorlax|brn",
+       "|switch|p2a: Gengar|Gengar, L50, M|100/100"]
+
+
+def test_opponent_view():
+    v = opponent_view(LOG, "p1")
+    assert v["Snorlax"] == {"hp": "85/100", "status": "brn", "fainted": False, "moves": ["Amnesia"]}
+    assert set(v) == {"Snorlax", "Gengar"}        # only revealed Pokémon
+
+
+def test_opponent_view_updates():
+    log = ["|switch|p1a: Charizard|Charizard, L50|100/100",
+           "|switch|p2a: Sparky|Pikachu, L50, F|100/100 par",
+           "|-damage|p2a: Sparky|40/100 par", "|-curestatus|p2a: Sparky|par|[msg]",
+           "|-heal|p2a: Sparky|55/100|[from] item: Leftovers",
+           "|move|p2a: Sparky|Thunderbolt|p1a: Charizard", "|move|p2a: Sparky|Thunderbolt|p1a: Charizard",
+           "|-damage|p2a: Sparky|0 fnt", "|faint|p2a: Sparky",
+           "|-damage|p2a: Ghost|50/100"]       # never switched in: ignored
+    v = opponent_view(log, "p1")
+    assert v == {"Pikachu": {"hp": "0", "status": None, "fainted": True, "moves": ["Thunderbolt"]}}
+    assert set(opponent_view(log, "p2")) == {"Charizard"}
+
+
+def test_messages_list_every_option_and_format():
+    req = {"active": [{"moves": MOVES}], "side": SIDE}
+    msgs = build_messages(req, LOG, "p1", legal_options(req))
+    text = msgs[-1]["content"]
+    assert "move 1" in text and "switch 2" in text and "Snorlax" in text and '"choice"' in msgs[0]["content"]
+    assert [m["role"] for m in msgs] == ["system", "user"]
+    assert "Charizard" in text and "Blastoise" in text   # own team
+
+
+def test_messages_last_60_log_lines():
+    log = [f"|-message|line {i}" for i in range(100)]
+    req = {"active": [{"moves": MOVES}], "side": SIDE}
+    text = build_messages(req, log, "p1", legal_options(req))[-1]["content"]
+    assert "line 99" in text and "line 40" in text and "line 39" not in text
 
 
 if __name__ == "__main__":
