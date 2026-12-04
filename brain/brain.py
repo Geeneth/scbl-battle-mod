@@ -172,8 +172,11 @@ class Handler(BaseHTTPRequestHandler):
         route = {"/decide": decide, "/result": result}.get(self.path)
         if route is None:
             return self._send(404, {"error": "not found"})
+        raw_length = (self.headers.get("Content-Length") or "0").strip()
+        if not (raw_length.isascii() and raw_length.isdigit()):  # rfile.read(-1) would block until the client hangs up
+            return self._send(400, {"error": "bad content-length"})
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            length = int(raw_length)
             if length > MAX_BODY:
                 return self._send(413, {"error": "too large"})
             body = json.loads(self.rfile.read(length) or b"null")
