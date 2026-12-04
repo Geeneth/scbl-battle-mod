@@ -193,6 +193,28 @@ def test_bad_json_is_400():
         assert e.code == 400
 
 
+def test_models_ship_scbl10_fighters():
+    slugs = {
+        "claude-sonnet": "anthropic/claude-sonnet-5.5",
+        "gpt-sol": "openai/gpt-6.2-sol",
+        "gemini-carbon": "google/gemini-4-carbon",
+        "grok": "x-ai/grok-4.7",
+        "kimi-pro": "moonshotai/kimi-k3.1-pro",
+        "muse-spark": "meta/muse-spark-1.2",
+        "glm": "z-ai/glm-5.3",
+        "deepseek-flash": "deepseek/deepseek-v4.1-flash",
+    }
+    shipped = json.loads((Path(brain.__file__).parent / "models.json").read_text())
+    assert set(shipped) == set(slugs) | {"random"}
+    assert shipped["random"] == {"name": "Random", "random": True}
+    for mid, slug in slugs.items():
+        cfg = shipped[mid]
+        assert cfg["model"] == slug, mid
+        assert cfg["base_url"] == "https://openrouter.ai/api/v1", mid
+        assert cfg["api_key_env"] == "OPENROUTER_API_KEY", mid
+        assert cfg["name"], mid
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):
