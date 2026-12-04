@@ -1,0 +1,225 @@
+"""Tests for brain/brain.py: the HTTP service. Run: python3 brain/test_brain.py
+
+The server runs in a thread on 127.0.0.1 with a test secret. call_model is always monkeypatched
+or unused (random model), so no test makes a network call to a model or needs an API key.
+"""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+MATCH_DIR = tempfile.mkdtemp(prefix="brain-test-")
+os.environ["SCBL_BRIDGE_SECRET"] = "test"
+os.environ["BRAIN_MATCH_DIR"] = MATCH_DIR
+os.environ.pop("OPENROUTER_API_KEY", None)
+
+import brain  # noqa: E402
+
+MON = lambda name, active=False, cond="100/100": {"ident": f"p1: {name}", "details": f"{name}, L50", "condition": cond, "active": active}
+MOVES = [{"move": "Fire Spin", "id": "firespin", "pp": 15, "maxpp": 15, "disabled": False},
+         {"move": "Flamethrower", "id": "flamethrower", "pp": 0, "maxpp": 15, "disabled": False},
+         {"move": "Slash", "id": "slash", "pp": 20, "maxpp": 20, "disabled": True}]
+SIDE = {"pokemon": [MON("Charizard", True), MON("Blastoise"), MON("Venusaur", cond="0 fnt")]}
+REQ = {"active": [{"moves": MOVES}], "side": SIDE}
+LEGAL = ["move 1", "switch 2"]
+
+# A fake paid model so tests exercise the call path; its key env var is never set.
+brain.MODELS["fake"] = {"name": "Fake", "base_url": "http://127.0.0.1:9/v1", "model": "fake", "api_key_env": "SCBL_TEST_NO_KEY"}
+
+SERVER = brain.make_server("127.0.0.1", 0)
+threading.Thread(target=SERVER.serve_forever, daemon=True).start()
+BASE = f"http://127.0.0.1:{SERVER.server_address[1]}"
+
+
+def call(path, body=None, token="test"):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(BASE + path, data=data, method="GET" if body is None else "POST")
+    if token is not None:
+        req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+def decide(model="fake", match_id="m1", request=REQ, **extra):
+    body = {"match_id": match_id, "seat": "p1", "model": model, "opponent_model": "random", "turn": 3,
+            "request": request, "log": ["|switch|p2a: Snorlax|Snorlax, L50|100/100"], "deadline_ms": 5000}
+    body.update(extra)
+    return call("/decide", body)
+
+
+class Patch:
+    """Swap brain.call_model for a fake and count calls."""
+    def __init__(self, fn):
+        self.fn, self.calls = fn, []
+
+    def __enter__(self):
+        self.orig = brain.call_model
+        def fake(cfg, messages, timeout_s):
+            self.calls.append((cfg, messages, timeout_s))
+            return self.fn(len(self.calls))
+        brain.call_model = fake
+        return self
+
+    def __exit__(self, *a):
+        brain.call_model = self.orig
+
+
+def read_log(match_id):
+    with open(os.path.join(MATCH_DIR, f"{match_id}.jsonl")) as f:
+        return [json.loads(line) for line in f]
+
+
+def test_auth():
+    assert call("/health", token=None)[0] == 401
+    assert call("/health", token="wrong")[0] == 401
+    assert call("/decide", {"match_id": "x"}, token=None)[0] == 401
+    assert call("/result", {"match_id": "x"}, token="nope")[0] == 401
+    status, body = call("/health")
+    assert status == 200 and body["ok"] is True
+    assert body["models"]["random"] == "Random"
+
+
+def test_random_decide():
+    status, body = decide(model="random", match_id="rand")
+    assert status == 200
+    assert body["choice"] in LEGAL and body["fallback"] is False
+
+
+def test_good_reply():
+    with Patch(lambda n: 'Sure! {"choice": "Switch 2", "reasoning": "Water beats fire."}') as p:
+        status, body = decide(match_id="good")
+    assert status == 200 and len(p.calls) == 1
+    assert body == {"choice": "switch 2", "reasoning": "Water beats fire.", "fallback": False}
+
+
+def test_illegal_once_then_legal():
+    with Patch(lambda n: '{"choice": "move 9"}' if n == 1 else '{"choice": "move 1", "reasoning": "ok"}') as p:
+        _, body = decide(match_id="retry")
+    assert len(p.calls) == 2
+    assert body["choice"] == "move 1" and body["fallback"] is False
+    retry_msg = p.calls[1][1][-1]
+    assert retry_msg["role"] == "user" and "Illegal or unreadable" in retry_msg["content"]
+    assert "move 1" in retry_msg["content"] and "switch 2" in retry_msg["content"]
+    assert read_log("retry")[-1]["retried"] is True
+
+
+def test_illegal_twice_falls_back():
+    with Patch(lambda n: '{"choice": "move 9"}') as p:
+        status, body = decide(match_id="illegal")
+    assert status == 200 and len(p.calls) == 2
+    assert body["choice"] in LEGAL and body["fallback"] is True
+
+
+def test_model_error_falls_back():
+    def boom(n):
+        raise TimeoutError("slow")
+    with Patch(boom) as p:
+        _, body = decide(match_id="timeout")
+    assert body["choice"] in LEGAL and body["fallback"] is True
+    assert len(p.calls) == 1
+
+
+def test_missing_key_falls_back():
+    # The real call_model with an unset api_key_env must not touch the network; it raises and we fall back.
+    _, body = decide(match_id="nokey")
+    assert body["choice"] in LEGAL and body["fallback"] is True
+
+
+def test_unknown_model_falls_back():
+    _, body = decide(model="no-such-model", match_id="unknown")
+    assert body["choice"] in LEGAL and body["fallback"] is True
+
+
+def test_wait_request():
+    with Patch(lambda n: '{"choice": "move 1"}') as p:
+        _, body = decide(match_id="wait", request={"wait": True, "side": SIDE})
+    assert body["choice"] is None and body["fallback"] is False and not p.calls
+
+
+def test_logs():
+    with Patch(lambda n: '{"choice": "move 1", "reasoning": "hit it"}'):
+        decide(match_id="logged")
+    assert call("/result", {"match_id": "logged", "winner": "p1", "reason": "victory", "turns": 12, "duration_s": 300})[1] == {"ok": True}
+    lines = read_log("logged")
+    assert len(lines) == 2
+    d, r = lines
+    for key in ("time", "seat", "model", "turn", "options", "prompt_sha", "raw", "choice", "reasoning",
+                "latency_ms", "usage", "retried", "fallback"):
+        assert key in d, key
+    assert d["choice"] == "move 1" and d["usage"] is None and d["retried"] is False and d["fallback"] is False
+    assert [o[0] for o in d["options"]] == LEGAL
+    msgs = brain.build_messages(REQ, ["|switch|p2a: Snorlax|Snorlax, L50|100/100"], "p1", brain.legal_options(REQ))
+    assert d["prompt_sha"] == hashlib.sha256(json.dumps(msgs).encode()).hexdigest()
+    assert r["winner"] == "p1" and r["reason"] == "victory" and r["turns"] == 12 and "time" in r
+
+
+def test_logs_never_hold_secrets():
+    os.environ["SCBL_TEST_NO_KEY"] = "sk-should-never-be-logged"
+    try:
+        with Patch(lambda n: '{"choice": "move 1"}'):
+            decide(match_id="secrets")
+    finally:
+        del os.environ["SCBL_TEST_NO_KEY"]
+    text = Path(MATCH_DIR, "secrets.jsonl").read_text()
+    assert "sk-should-never-be-logged" not in text and '"test"' not in text
+
+
+def test_match_id_cannot_escape():
+    with Patch(lambda n: '{"choice": "move 1"}'):
+        decide(match_id="../../escape")
+    assert not Path(MATCH_DIR).parent.joinpath("escape.jsonl").exists()
+    assert not Path(MATCH_DIR, "..", "..", "escape.jsonl").resolve().exists()
+    assert all(Path(p).resolve().parent == Path(MATCH_DIR).resolve() for p in Path(MATCH_DIR).glob("*.jsonl"))
+
+
+def test_bad_json_is_400():
+    req = urllib.request.Request(BASE + "/decide", data=b"not json", method="POST",
+                                 headers={"Authorization": "Bearer test"})
+    try:
+        urllib.request.urlopen(req, timeout=5)
+        assert False, "expected 400"
+    except urllib.error.HTTPError as e:
+        assert e.code == 400
+
+
+def test_models_ship_scbl10_fighters():
+    slugs = {
+        "claude-sonnet": "anthropic/claude-sonnet-5.5",
+        "gpt-sol": "openai/gpt-6.2-sol",
+        "gemini-carbon": "google/gemini-4-carbon",
+        "grok": "x-ai/grok-4.7",
+        "kimi-pro": "moonshotai/kimi-k3.1-pro",
+        "muse-spark": "meta/muse-spark-1.2",
+        "glm": "z-ai/glm-5.3",
+        "deepseek-flash": "deepseek/deepseek-v4.1-flash",
+    }
+    shipped = json.loads((Path(brain.__file__).parent / "models.json").read_text())
+    assert set(shipped) == set(slugs) | {"random"}
+    assert shipped["random"] == {"name": "Random", "random": True}
+    for mid, slug in slugs.items():
+        cfg = shipped[mid]
+        assert cfg["model"] == slug, mid
+        assert cfg["base_url"] == "https://openrouter.ai/api/v1", mid
+        assert cfg["api_key_env"] == "OPENROUTER_API_KEY", mid
+        assert cfg["name"], mid
+
+
+if __name__ == "__main__":
+    try:
+        for name, fn in list(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                fn()
+    finally:
+        SERVER.shutdown()
+    print("ok")

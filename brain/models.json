@@ -1,0 +1,19 @@
+{
+  "claude-sonnet": {"name": "Claude Sonnet 5.5", "base_url": "https://openrouter.ai/api/v1",
+                    "model": "anthropic/claude-sonnet-5.5", "api_key_env": "OPENROUTER_API_KEY"},
+  "gpt-sol": {"name": "GPT-6.2 Sol", "base_url": "https://openrouter.ai/api/v1",
+              "model": "openai/gpt-6.2-sol", "api_key_env": "OPENROUTER_API_KEY"},
+  "gemini-carbon": {"name": "Gemini 4 Carbon", "base_url": "https://openrouter.ai/api/v1",
+                    "model": "google/gemini-4-carbon", "api_key_env": "OPENROUTER_API_KEY"},
+  "grok": {"name": "Grok 4.7", "base_url": "https://openrouter.ai/api/v1",
+           "model": "x-ai/grok-4.7", "api_key_env": "OPENROUTER_API_KEY"},
+  "kimi-pro": {"name": "Kimi K3.1 Pro", "base_url": "https://openrouter.ai/api/v1",
+               "model": "moonshotai/kimi-k3.1-pro", "api_key_env": "OPENROUTER_API_KEY"},
+  "muse-spark": {"name": "Muse Spark 1.2", "base_url": "https://openrouter.ai/api/v1",
+                 "model": "meta/muse-spark-1.2", "api_key_env": "OPENROUTER_API_KEY"},
+  "glm": {"name": "GLM 5.3", "base_url": "https://openrouter.ai/api/v1",
+          "model": "z-ai/glm-5.3", "api_key_env": "OPENROUTER_API_KEY"},
+  "deepseek-flash": {"name": "DeepSeek V4.1 Flash", "base_url": "https://openrouter.ai/api/v1",
+                     "model": "deepseek/deepseek-v4.1-flash", "api_key_env": "OPENROUTER_API_KEY"},
+  "random": {"name": "Random", "random": true}
+}

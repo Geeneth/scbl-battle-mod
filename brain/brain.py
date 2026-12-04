@@ -1,0 +1,204 @@
+"""The brain: an HTTP service the mod asks for each battle choice. Python stdlib only.
+
+Routes (every one needs "Authorization: Bearer $SCBL_BRIDGE_SECRET", else 401):
+  GET  /health  -> {"ok": true, "models": {id: display name}}
+  POST /decide  -> {"choice": str|null, "reasoning": str, "fallback": bool}
+  POST /result  -> {"ok": true}
+
+Run: SCBL_BRIDGE_SECRET=... python3 brain.py   (BRAIN_HOST / BRAIN_PORT override 0.0.0.0:8765)
+Keys only ever come from each model's api_key_env; nothing secret is logged.
+"""
+import hashlib
+import hmac
+import json
+import os
+import random
+import re
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from battle import _first_object, build_messages, legal_options, parse_choice
+
+HERE = Path(__file__).resolve().parent
+MODELS: dict[str, dict] = json.loads((HERE / "models.json").read_text())
+MATCH_DIR = Path(os.environ.get("BRAIN_MATCH_DIR") or HERE / "matches")
+DEFAULT_DEADLINE_MS = 45000
+MAX_BODY = 4 * 1024 * 1024
+
+_log_lock = threading.Lock()
+_usage = threading.local()  # token usage of this thread's last call_model, for the log
+
+
+def _secret() -> str:
+    return os.environ.get("SCBL_BRIDGE_SECRET", "")
+
+
+def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
+    """POST to an OpenAI-compatible /chat/completions and return the reply text."""
+    _usage.value = None
+    headers = {"Content-Type": "application/json"}
+    if cfg.get("api_key_env"):
+        key = os.environ.get(cfg["api_key_env"])
+        if not key:
+            raise RuntimeError(f"{cfg['api_key_env']} is not set")
+        headers["Authorization"] = f"Bearer {key}"
+    body = json.dumps({"model": cfg["model"], "messages": messages}).encode()
+    req = urllib.request.Request(cfg["base_url"].rstrip("/") + "/chat/completions", data=body,
+                                 headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout_s) as r:
+        data = json.loads(r.read())
+    _usage.value = data.get("usage")
+    return data["choices"][0]["message"]["content"]
+
+
+def _safe_match_id(match_id) -> str:
+    """A file name that can't leave MATCH_DIR: only [A-Za-z0-9._-], no leading dots."""
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", str(match_id or "unknown")).lstrip(".")
+    return name[:128] or "unknown"
+
+
+def append_log(match_id, record: dict) -> None:
+    record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **record}
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    with _log_lock:
+        MATCH_DIR.mkdir(parents=True, exist_ok=True)
+        with open(MATCH_DIR / f"{_safe_match_id(match_id)}.jsonl", "a", encoding="utf-8") as f:
+            f.write(line)
+
+
+def _reasoning(raw) -> str:
+    obj = _first_object(raw) if isinstance(raw, str) else None
+    r = obj.get("reasoning") if obj else None
+    return r if isinstance(r, str) else ""
+
+
+def decide(body: dict) -> dict:
+    request = body.get("request") or {}
+    log = [str(x) for x in body.get("log") or []]
+    seat, model_id = str(body.get("seat", "")), str(body.get("model", ""))
+    options = legal_options(request)
+    legal = [c for c, _ in options]
+    record = {"seat": seat, "model": model_id, "turn": body.get("turn"), "options": options,
+              "prompt_sha": None, "raw": None, "choice": None, "reasoning": "", "latency_ms": 0,
+              "usage": None, "retried": False, "fallback": False}
+    start = time.monotonic()
+    if not legal:  # wait request: nothing to choose
+        append_log(body.get("match_id"), record)
+        return {"choice": None, "reasoning": "", "fallback": False}
+
+    cfg = MODELS.get(model_id)
+    choice, error = None, None
+    if cfg and cfg.get("random"):
+        choice, record["reasoning"] = random.choice(legal), "random"
+    elif cfg is None:
+        error = f"unknown model {model_id!r}"
+    else:
+        messages = build_messages(request, log, seat, options)
+        record["prompt_sha"] = hashlib.sha256(json.dumps(messages).encode()).hexdigest()
+        deadline = start + float(body.get("deadline_ms") or DEFAULT_DEADLINE_MS) / 1000
+        try:
+            for attempt in range(2):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("deadline passed")
+                raw = call_model(cfg, messages, remaining)
+                record["raw"] = raw if attempt == 0 else [record["raw"], raw]
+                record["usage"] = getattr(_usage, "value", None)
+                choice = parse_choice(raw, legal)
+                if choice:
+                    record["reasoning"] = _reasoning(raw)
+                    break
+                if attempt == 0:
+                    record["retried"] = True
+                    messages = messages + [
+                        {"role": "assistant", "content": raw if isinstance(raw, str) else ""},
+                        {"role": "user", "content": "Illegal or unreadable. Legal options: " + ", ".join(legal)
+                         + '. Reply with only JSON: {"choice": "<one option>", "reasoning": "..."}'}]
+        except Exception as e:  # any model failure falls back; type only, so no secret can leak
+            error = type(e).__name__
+            choice = None
+    if choice is None:
+        choice, record["fallback"] = random.choice(legal), True
+        record["reasoning"] = f"fallback: {error}" if error else "fallback: illegal reply twice"
+    record["choice"] = choice
+    record["latency_ms"] = round((time.monotonic() - start) * 1000)
+    append_log(body.get("match_id"), record)
+    return {"choice": choice, "reasoning": record["reasoning"], "fallback": record["fallback"]}
+
+
+def result(body: dict) -> dict:
+    append_log(body.get("match_id"), {"result": True, **{k: body.get(k) for k in
+               ("match_id", "winner", "reason", "turns", "duration_s")}})
+    return {"ok": True}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, status: int, obj) -> None:
+        data = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _authorized(self) -> bool:
+        got = self.headers.get("Authorization", "")
+        want = "Bearer " + _secret()
+        return bool(_secret()) and hmac.compare_digest(got.encode(), want.encode())
+
+    def do_GET(self):
+        if not self._authorized():
+            return self._send(401, {"error": "unauthorized"})
+        if self.path == "/health":
+            return self._send(200, {"ok": True, "models": {k: v.get("name", k) for k, v in MODELS.items()}})
+        self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._send(401, {"error": "unauthorized"})
+        route = {"/decide": decide, "/result": result}.get(self.path)
+        if route is None:
+            return self._send(404, {"error": "not found"})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                return self._send(413, {"error": "too large"})
+            body = json.loads(self.rfile.read(length) or b"null")
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+        except ValueError:
+            return self._send(400, {"error": "bad json"})
+        try:
+            reply = route(body)
+        except Exception as e:  # malformed request shape: the mod falls back on its side
+            sys.stderr.write(f"{self.path} failed: {type(e).__name__}\n")
+            return self._send(500, {"error": "internal"})
+        self._send(200, reply)
+
+    def log_message(self, fmt, *args):  # default logs to stderr; keep it, it never includes headers
+        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+
+def make_server(host: str, port: int) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def main() -> None:
+    if not _secret():
+        sys.exit("SCBL_BRIDGE_SECRET is not set; refusing to start")
+    host = os.environ.get("BRAIN_HOST", "0.0.0.0")
+    port = int(os.environ.get("BRAIN_PORT", "8765"))
+    server = make_server(host, port)
+    print(f"brain listening on {host}:{port} with models {', '.join(MODELS)}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
