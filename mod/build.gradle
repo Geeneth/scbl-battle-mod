@@ -1,0 +1,36 @@
+plugins {
+    id 'fabric-loom' version '1.11.8'
+}
+
+version = '0.1.0'
+base { archivesName = 'scbl-bridge' }
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.impactdev.net/repository/development/' }
+}
+
+dependencies {
+    minecraft 'com.mojang:minecraft:1.21.1'
+    mappings loom.officialMojangMappings()
+    modImplementation 'net.fabricmc:fabric-loader:0.20.1'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.116.18+1.21.1'
+    // Same build as the Modrinth jar the test server runs (sha1 5879733...)
+    modCompileOnly('com.cobblemon:fabric:1.8.4+1.21.1') { transitive = false }
+    compileOnly 'org.jetbrains.kotlin:kotlin-stdlib:2.2.20'
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// Invariant tests live outside mod/ so the locked-files guard can protect them.
+sourceSets { test { java { srcDir '../tests/locked/java' } } }
+
+test { useJUnitPlatform() }
+
+tasks.withType(JavaCompile).configureEach { options.release = 21 }
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
