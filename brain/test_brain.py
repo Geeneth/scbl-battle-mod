@@ -154,14 +154,25 @@ def test_logs():
     lines = read_log("logged")
     assert len(lines) == 2
     d, r = lines
-    for key in ("time", "seat", "model", "turn", "options", "prompt_sha", "raw", "choice", "reasoning",
+    for key in ("time", "seat", "model", "turn", "options", "prompt_sha", "messages", "raw", "choice", "reasoning",
                 "latency_ms", "usage", "retried", "fallback"):
         assert key in d, key
     assert d["choice"] == "move 1" and d["usage"] is None and d["retried"] is False and d["fallback"] is False
     assert [o[0] for o in d["options"]] == LEGAL
     msgs = brain.build_messages(REQ, ["|switch|p2a: Snorlax|Snorlax, L50|100/100"], "p1", brain.legal_options(REQ))
     assert d["prompt_sha"] == hashlib.sha256(json.dumps(msgs).encode()).hexdigest()
+    assert d["messages"] == msgs
     assert r["winner"] == "p1" and r["reason"] == "victory" and r["turns"] == 12 and "time" in r
+
+
+def test_log_holds_retry_messages():
+    replies = iter(['nonsense', '{"choice": "move 1"}'])
+    with Patch(lambda n: next(replies)):
+        decide(match_id="retrylog")
+    d = read_log("retrylog")[0]
+    assert d["retried"] is True and len(d["messages"]) == 4
+    assert d["messages"][2] == {"role": "assistant", "content": "nonsense"}
+    assert "Legal options" in d["messages"][3]["content"]
 
 
 def test_logs_never_hold_secrets():
