@@ -1,0 +1,74 @@
+package scbl.bridge;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+/** Async HTTP client for the brain. Never blocks the caller; the bearer comes only from SCBL_BRIDGE_SECRET. */
+public final class BrainClient {
+    public static final Duration TIMEOUT = Duration.ofSeconds(60); // model deadline 45 s + 15 s
+    private static final Gson GSON = new Gson();
+
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final String baseUrl;
+
+    public BrainClient(String baseUrl) {
+        this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+    }
+
+    private HttpRequest.Builder request(String path) {
+        String secret = System.getenv("SCBL_BRIDGE_SECRET");
+        if (secret == null || secret.isEmpty()) throw new IllegalStateException("SCBL_BRIDGE_SECRET is not set");
+        return HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(TIMEOUT)
+                .header("Authorization", "Bearer " + secret);
+    }
+
+    private CompletableFuture<JsonObject> send(HttpRequest req) {
+        return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+                .orTimeout(TIMEOUT.toSeconds(), TimeUnit.SECONDS)
+                .thenApply(r -> {
+                    if (r.statusCode() != 200) throw new IllegalStateException("brain HTTP " + r.statusCode());
+                    return JsonParser.parseString(r.body()).getAsJsonObject();
+                });
+    }
+
+    private CompletableFuture<JsonObject> post(String path, JsonObject body) {
+        try {
+            return send(request(path).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(body))).build());
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    /** Model id -> display name. */
+    public CompletableFuture<Map<String, String>> health() {
+        try {
+            return send(request("/health").GET().build()).thenApply(o -> {
+                Map<String, String> models = new LinkedHashMap<>();
+                o.getAsJsonObject("models").entrySet().forEach(e -> models.put(e.getKey(), e.getValue().getAsString()));
+                return models;
+            });
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    public CompletableFuture<JsonObject> decide(JsonObject body) {
+        return post("/decide", body);
+    }
+
+    public CompletableFuture<JsonObject> result(JsonObject body) {
+        return post("/result", body);
+    }
+}
