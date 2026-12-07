@@ -21,6 +21,8 @@ public class Seat extends NPCBattleActor {
     /** The last request handed to the brain (or skipped as a wait). */
     public ShowdownActionRequest lastAsked;
     public CompletableFuture<JsonObject> inFlight;
+    /** Match tick at which an answer was last applied for lastAsked; -1 if none. */
+    public long appliedTick = -1;
 
     private Seat(NPCEntity npc, List<BattlePokemon> team, String modelId, String displayName) {
         super(npc, team, 5, new RandomBattleAI());

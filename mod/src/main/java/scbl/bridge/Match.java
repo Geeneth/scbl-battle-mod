@@ -14,7 +14,6 @@ import com.cobblemon.mod.common.battles.ShowdownActionResponse;
 import com.cobblemon.mod.common.battles.ShowdownMoveset;
 import com.cobblemon.mod.common.battles.ShowdownPokemon;
 import com.cobblemon.mod.common.battles.SuccessfulBattleStart;
-import com.cobblemon.mod.common.battles.SwitchActionResponse;
 import com.cobblemon.mod.common.battles.Targetable;
 import com.cobblemon.mod.common.battles.ai.RandomBattleAI;
 import com.cobblemon.mod.common.battles.pokemon.BattlePokemon;
@@ -37,6 +36,7 @@ import java.util.concurrent.ExecutionException;
 /** One model-vs-model match: arena chunk, two seats, the per-tick seat loop, and end/cleanup. */
 public final class Match {
     static final int DESPAWN_TICKS = 200; // 10 s after the end
+    static final int STALL_TICKS = 20 * 15; // an answered request that never changes is redone at random after 15 s
     static final int MAX_TICKS = 20 * 60 * 30; // safety net: a match never runs past 30 minutes
     private static final RandomBattleAI RANDOM = new RandomBattleAI();
 
@@ -133,7 +133,25 @@ public final class Match {
 
     private void driveSeat(Seat seat) {
         ShowdownActionRequest req = seat.getRequest();
-        if (req == null || req == seat.lastAsked) return;
+        if (req == null) return;
+        if (req == seat.lastAsked) {
+            // Answered but the request never changed: Showdown rejected it (or the reply was lost). Don't wait forever.
+            Seat opp = seats[0] == seat ? seats[1] : seats[0];
+            ShowdownActionRequest oreq = opp.getRequest();
+            boolean oppDone = oreq == null || oreq.getWait() || (oreq == opp.lastAsked && opp.appliedTick >= 0);
+            // Only when the other seat is not still thinking: that wait is its own deadline's business.
+            if (seat.appliedTick >= 0 && oppDone && !req.getWait() && tick - seat.appliedTick > STALL_TICKS) {
+                ScblBridge.LOG.warn("[scbl] fallback {} request not accepted", seat.getShowdownId());
+                try {
+                    seat.appliedTick = tick;
+                    seat.setActionResponses(randomResponses(seat, req));
+                } catch (RuntimeException e) {
+                    ScblBridge.LOG.error("[scbl] stall fallback failed for {}: {}", seat.getShowdownId(), e.toString());
+                }
+            }
+            return;
+        }
+        seat.appliedTick = -1;
         seat.lastAsked = req;
         if (req.getWait()) return;
         seat.setMustChoose(true); // makes Cobblemon wait for this seat before sending choices
@@ -182,7 +200,7 @@ public final class Match {
                 } else {
                     boolean[] first = {true};
                     responses = asked.iterate(seat.getActivePokemon(), (active, moveset, forceSwitch) -> {
-                        if (!first[0]) return RANDOM.choose(active, battle, active.getSide(), moveset, forceSwitch);
+                        if (!first[0]) return fixSwitch(asked, RANDOM.choose(active, battle, active.getSide(), moveset, forceSwitch));
                         first[0] = false;
                         return convert(asked, active, moveset, forceSwitch, parsed.get());
                     });
@@ -195,15 +213,31 @@ public final class Match {
         if (responses == null) {
             ScblBridge.LOG.warn("[scbl] fallback {} {}", seat.getShowdownId(), reason);
             try {
-                responses = asked.iterate(seat.getActivePokemon(),
-                        (active, moveset, forceSwitch) -> RANDOM.choose(active, battle, active.getSide(), moveset, forceSwitch));
+                responses = randomResponses(seat, asked);
             } catch (RuntimeException e) {
                 ScblBridge.LOG.error("[scbl] fallback failed for {}: {}", seat.getShowdownId(), e.toString());
                 seat.lastAsked = null; // ask again next tick rather than stall the match
                 return;
             }
         }
+        seat.appliedTick = tick;
         seat.setActionResponses(responses);
+    }
+
+    private List<ShowdownActionResponse> randomResponses(Seat seat, ShowdownActionRequest asked) {
+        return asked.iterate(seat.getActivePokemon(),
+                (active, moveset, forceSwitch) -> fixSwitch(asked, RANDOM.choose(active, battle, active.getSide(), moveset, forceSwitch)));
+    }
+
+    /** Cobblemon's random AI answers a switch by uuid, which it numbers in the wrong order; renumber it from the request. */
+    private static ShowdownActionResponse fixSwitch(ShowdownActionRequest req, ShowdownActionResponse r) {
+        if (r instanceof com.cobblemon.mod.common.battles.SwitchActionResponse sw) {
+            List<ShowdownPokemon> party = req.getSide().getPokemon();
+            for (int i = 0; i < party.size(); i++) {
+                if (sw.getNewPokemonId().equals(party.get(i).getUuid())) return new IndexedSwitch(i + 1);
+            }
+        }
+        return r;
     }
 
     /** Re-checks the choice against the current request, then converts it. Throws if it is not legal. */
@@ -231,7 +265,7 @@ public final class Match {
         if (p.getCondition() == null || p.getCondition().endsWith(" fnt")) throw new IllegalStateException("fainted");
         if (!forceSwitch && moveset != null && moveset.getTrapped()) throw new IllegalStateException("trapped");
         if (p.getUuid() == null) throw new IllegalStateException("no uuid");
-        return new SwitchActionResponse(p.getUuid());
+        return new IndexedSwitch(c.index()); // the index the brain was shown, in Showdown's order
     }
 
     private static String rootName(Throwable t) {
