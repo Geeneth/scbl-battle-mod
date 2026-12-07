@@ -1,15 +1,224 @@
 package scbl.bridge;
 
+import com.cobblemon.mod.common.api.events.CobblemonEvents;
+import com.cobblemon.mod.common.api.pokemon.PokemonProperties;
+import com.cobblemon.mod.common.battles.pokemon.BattlePokemon;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
 public class ScblBridge implements ModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger("scbl");
+    /** Running matches by id. Touched only on the server thread. */
+    public static final Map<String, Match> MATCHES = new LinkedHashMap<>();
+
+    /** config/scbl-bridge.json */
+    static final class Config {
+        String brainUrl = "http://127.0.0.1:8765";
+        Arena arena = new Arena();
+        int deadlineMs = 45000;
+
+        static final class Arena {
+            String dimension = "minecraft:overworld";
+            int x = 0;
+            int y = -60;
+            int z = 0;
+        }
+    }
+
+    static Config config = new Config();
+    static BrainClient brain;
 
     @Override
     public void onInitialize() {
+        config = loadConfig();
+        brain = new BrainClient(config.brainUrl);
+        CommandRegistrationCallback.EVENT.register((dispatcher, reg, env) -> dispatcher.register(
+                Commands.literal("scbl").requires(src -> src.hasPermission(2))
+                        .then(Commands.literal("match")
+                                .then(Commands.argument("modelA", StringArgumentType.word())
+                                        .then(Commands.argument("teamA", StringArgumentType.word())
+                                                .then(Commands.argument("modelB", StringArgumentType.word())
+                                                        .then(Commands.argument("teamB", StringArgumentType.word())
+                                                                .executes(ctx -> startMatch(ctx.getSource(),
+                                                                        StringArgumentType.getString(ctx, "modelA"),
+                                                                        StringArgumentType.getString(ctx, "teamA"),
+                                                                        StringArgumentType.getString(ctx, "modelB"),
+                                                                        StringArgumentType.getString(ctx, "teamB"))))))))
+                        .then(Commands.literal("stop")
+                                .executes(ctx -> stop(ctx.getSource(), null))
+                                .then(Commands.argument("matchId", StringArgumentType.greedyString())
+                                        .executes(ctx -> stop(ctx.getSource(), StringArgumentType.getString(ctx, "matchId")))))
+                        .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))));
+
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            for (Match m : new ArrayList<>(MATCHES.values())) {
+                try {
+                    m.tick();
+                } catch (RuntimeException e) {
+                    LOG.error("[scbl] {} tick failed: {}", m.id, e.toString());
+                }
+            }
+        });
+
+        CobblemonEvents.BATTLE_VICTORY.subscribe(e -> {
+            for (Match m : new ArrayList<>(MATCHES.values()))
+                if (m.battle == e.getBattle()) m.finish(e.getWinners().isEmpty() ? null : e.getWinners().get(0), "victory");
+        });
+        CobblemonEvents.BATTLE_FLED.subscribe(e -> {
+            for (Match m : new ArrayList<>(MATCHES.values()))
+                if (m.battle == e.getBattle()) m.finish(null, "fled");
+        });
+
         // scripts/smoke-match.sh waits for this exact line
         LOG.info("[scbl] bridge loaded");
+    }
+
+    // ---- config and teams ----
+
+    static Config loadConfig() {
+        Path file = FabricLoader.getInstance().getConfigDir().resolve("scbl-bridge.json");
+        Gson gson = new GsonBuilder().setPrettyPrinting().create();
+        try {
+            if (Files.exists(file)) return gson.fromJson(Files.readString(file), Config.class);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, gson.toJson(new Config()));
+        } catch (IOException | RuntimeException e) {
+            LOG.warn("[scbl] could not read {}: {}; using defaults", file, e.toString());
+        }
+        return new Config();
+    }
+
+    private static final Pattern TEAM_NAME = Pattern.compile("[A-Za-z0-9_-]+");
+
+    /** Reads config/scbl/teams/NAME.txt: one Pokémon per line (Cobblemon properties), blank and # lines skipped. */
+    public static List<BattlePokemon> loadTeam(String name) {
+        if (!TEAM_NAME.matcher(name).matches()) throw new IllegalArgumentException("bad team name '" + name + "'");
+        Path file = FabricLoader.getInstance().getConfigDir().resolve("scbl/teams/" + name + ".txt");
+        List<String> lines;
+        try {
+            lines = Files.readAllLines(file);
+        } catch (IOException e) {
+            throw new IllegalArgumentException("team file missing: config/scbl/teams/" + name + ".txt");
+        }
+        List<BattlePokemon> team = new ArrayList<>();
+        for (String line : lines) {
+            line = line.strip();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            team.add(BattlePokemon.Companion.safeCopyOf(PokemonProperties.Companion.parse(line).create()));
+        }
+        if (team.isEmpty()) throw new IllegalArgumentException("team '" + name + "' is empty");
+        return team;
+    }
+
+    // ---- commands ----
+
+    private static int fail(CommandSourceStack src, String msg) {
+        src.sendFailure(Component.literal(msg));
+        return 0;
+    }
+
+    private static void say(CommandSourceStack src, String msg) {
+        src.sendSuccess(() -> Component.literal(msg), false);
+    }
+
+    private static int startMatch(CommandSourceStack src, String modelA, String teamA, String modelB, String teamB) {
+        MinecraftServer server = src.getServer();
+        List<BattlePokemon> a, b;
+        try {
+            a = loadTeam(teamA);
+            b = loadTeam(teamB);
+        } catch (RuntimeException e) {
+            return fail(src, e.getMessage());
+        }
+        ServerLevel level;
+        Vec3 center;
+        if (src.getEntity() instanceof net.minecraft.server.level.ServerPlayer p) {
+            level = p.serverLevel();
+            center = p.position();
+        } else {
+            level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(config.arena.dimension)));
+            if (level == null) return fail(src, "unknown arena dimension " + config.arena.dimension);
+            center = new Vec3(config.arena.x + 0.5, config.arena.y, config.arena.z + 0.5);
+        }
+        final ServerLevel arenaLevel = level;
+        final Vec3 arena = center;
+        brain.health().whenComplete((models, err) -> server.execute(() -> {
+            if (err != null) {
+                fail(src, "brain unreachable: " + err.getClass().getSimpleName()
+                        + (err.getCause() != null ? " (" + err.getCause().getClass().getSimpleName() + ")" : "")
+                        + (err.getMessage() != null && err.getMessage().contains("SCBL_BRIDGE_SECRET") ? " " + err.getMessage() : ""));
+                return;
+            }
+            for (String m : List.of(modelA, modelB))
+                if (!models.containsKey(m)) {
+                    fail(src, "unknown model '" + m + "'; the brain has: " + String.join(", ", models.keySet()));
+                    return;
+                }
+            for (ChunkPos c : Match.chunksFor(arena))
+                for (Match m : MATCHES.values())
+                    if (m.level == arenaLevel && m.chunks.contains(c)) {
+                        fail(src, "arena chunk " + c + " is in use by match " + m.id);
+                        return;
+                    }
+            String id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss"))
+                    + "_" + modelA + "-vs-" + modelB;
+            try {
+                Match.start(server, arenaLevel, arena, id, brain, config.deadlineMs, modelA, a, modelB, b);
+                say(src, "started " + id);
+            } catch (RuntimeException e) {
+                fail(src, "could not start: " + e.getMessage());
+            }
+        }));
+        return 1;
+    }
+
+    private static int stop(CommandSourceStack src, String matchId) {
+        List<Match> targets = new ArrayList<>();
+        if (matchId == null) targets.addAll(MATCHES.values());
+        else if (MATCHES.containsKey(matchId)) targets.add(MATCHES.get(matchId));
+        else return fail(src, "no running match " + matchId);
+        for (Match m : targets) {
+            m.abort("aborted");
+            say(src, "stopped " + m.id);
+        }
+        return targets.size();
+    }
+
+    private static int status(CommandSourceStack src) {
+        if (MATCHES.isEmpty()) {
+            say(src, "no matches");
+            return 0;
+        }
+        for (Match m : MATCHES.values())
+            say(src, m.id + " turn=" + m.turn() + (m.finished ? " ended winner=" + m.winner + " (" + m.reason + ")" : " running"));
+        return MATCHES.size();
     }
 }
