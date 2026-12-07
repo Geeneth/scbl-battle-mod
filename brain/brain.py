@@ -92,7 +92,7 @@ def decide(body: dict) -> dict:
     options = legal_options(request)
     legal = [c for c, _ in options]
     record = {"seat": seat, "model": model_id, "turn": body.get("turn"), "options": options,
-              "prompt_sha": None, "raw": None, "choice": None, "reasoning": "", "latency_ms": 0,
+              "prompt_sha": None, "messages": None, "raw": None, "choice": None, "reasoning": "", "latency_ms": 0,
               "usage": None, "retried": False, "fallback": False}
     start = time.monotonic()
     if not legal:  # wait request: nothing to choose
@@ -108,6 +108,7 @@ def decide(body: dict) -> dict:
     else:
         messages = build_messages(request, log, seat, options)
         record["prompt_sha"] = hashlib.sha256(json.dumps(messages).encode()).hexdigest()
+        record["messages"] = messages  # what the model saw; the retry turn is appended below
         deadline = start + float(body.get("deadline_ms") or DEFAULT_DEADLINE_MS) / 1000
         try:
             for attempt in range(2):
@@ -127,6 +128,7 @@ def decide(body: dict) -> dict:
                         {"role": "assistant", "content": raw if isinstance(raw, str) else ""},
                         {"role": "user", "content": "Illegal or unreadable. Legal options: " + ", ".join(legal)
                          + '. Reply with only JSON: {"choice": "<one option>", "reasoning": "..."}'}]
+                    record["messages"] = messages
         except Exception as e:  # any model failure falls back; type only, so no secret can leak
             error = type(e).__name__
             choice = None
