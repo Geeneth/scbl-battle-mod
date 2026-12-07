@@ -1,0 +1,43 @@
+package scbl.bridge;
+
+import com.cobblemon.mod.common.api.npc.NPCClasses;
+import com.cobblemon.mod.common.battles.ShowdownActionRequest;
+import com.cobblemon.mod.common.battles.ai.RandomBattleAI;
+import com.cobblemon.mod.common.battles.pokemon.BattlePokemon;
+import com.cobblemon.mod.common.entity.npc.NPCBattleActor;
+import com.cobblemon.mod.common.entity.npc.NPCEntity;
+import com.google.gson.JsonObject;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
+/** One model's seat: an NPC-backed battle actor. The tick loop in Match owns asking and answering. */
+public class Seat extends NPCBattleActor {
+    public final String modelId;
+    public final String displayName;
+    /** The last request handed to the brain (or skipped as a wait). */
+    public ShowdownActionRequest lastAsked;
+    public CompletableFuture<JsonObject> inFlight;
+
+    private Seat(NPCEntity npc, List<BattlePokemon> team, String modelId, String displayName) {
+        super(npc, team, 5, new RandomBattleAI());
+        this.modelId = modelId;
+        this.displayName = displayName;
+    }
+
+    public static Seat spawn(ServerLevel level, Vec3 pos, String modelId, String displayName, List<BattlePokemon> team) {
+        NPCEntity npc = new NPCEntity(level);
+        npc.setNpc(NPCClasses.random());
+        npc.setPos(pos.x, pos.y, pos.z);
+        npc.setCustomName(Component.literal(displayName));
+        level.addFreshEntity(npc);
+        return new Seat(npc, team, modelId, displayName);
+    }
+
+    /** Spike rule: never answer on the server thread from here; Match's tick loop asks the brain. */
+    @Override
+    public void onChoiceRequested() {}
+}

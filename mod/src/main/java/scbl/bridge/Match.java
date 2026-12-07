@@ -1,0 +1,290 @@
+package scbl.bridge;
+
+import com.cobblemon.mod.common.api.battles.model.PokemonBattle;
+import com.cobblemon.mod.common.api.battles.model.actor.BattleActor;
+import com.cobblemon.mod.common.battles.ActiveBattlePokemon;
+import com.cobblemon.mod.common.battles.BattleFormat;
+import com.cobblemon.mod.common.battles.BattleRegistry;
+import com.cobblemon.mod.common.battles.BattleSide;
+import com.cobblemon.mod.common.battles.InBattleMove;
+import com.cobblemon.mod.common.battles.MoveActionResponse;
+import com.cobblemon.mod.common.battles.MoveTarget;
+import com.cobblemon.mod.common.battles.ShowdownActionRequest;
+import com.cobblemon.mod.common.battles.ShowdownActionResponse;
+import com.cobblemon.mod.common.battles.ShowdownMoveset;
+import com.cobblemon.mod.common.battles.ShowdownPokemon;
+import com.cobblemon.mod.common.battles.SuccessfulBattleStart;
+import com.cobblemon.mod.common.battles.SwitchActionResponse;
+import com.cobblemon.mod.common.battles.Targetable;
+import com.cobblemon.mod.common.battles.ai.RandomBattleAI;
+import com.cobblemon.mod.common.battles.pokemon.BattlePokemon;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+
+/** One model-vs-model match: arena chunk, two seats, the per-tick seat loop, and end/cleanup. */
+public final class Match {
+    static final int DESPAWN_TICKS = 200; // 10 s after the end
+    static final int MAX_TICKS = 20 * 60 * 30; // safety net: a match never runs past 30 minutes
+    private static final RandomBattleAI RANDOM = new RandomBattleAI();
+
+    public final String id;
+    final MinecraftServer server;
+    final ServerLevel level;
+    final BrainClient brain;
+    final int deadlineMs;
+    final Seat[] seats = new Seat[2];
+    final Set<ChunkPos> chunks = new java.util.LinkedHashSet<>();
+    PokemonBattle battle;
+    long tick;
+    long endAtTick = -1;
+    boolean finished;
+    String winner = "none";
+    String reason = "";
+    private final long startNanos = System.nanoTime();
+
+    private Match(String id, MinecraftServer server, ServerLevel level, BrainClient brain, int deadlineMs) {
+        this.id = id;
+        this.server = server;
+        this.level = level;
+        this.brain = brain;
+        this.deadlineMs = deadlineMs;
+    }
+
+    public static ChunkPos chunkOf(Vec3 p) {
+        return new ChunkPos((int) Math.floor(p.x) >> 4, (int) Math.floor(p.z) >> 4);
+    }
+
+    /** Chunks a match at this center would force: the arena center and both seats' chunks. */
+    public static Set<ChunkPos> chunksFor(Vec3 center) {
+        Set<ChunkPos> s = new java.util.LinkedHashSet<>();
+        s.add(chunkOf(center));
+        s.add(chunkOf(center.add(6, 0, 0)));
+        return s;
+    }
+
+    /** Forces the arena chunks, spawns both seats 6 blocks apart, starts the battle and registers the match. */
+    public static Match start(MinecraftServer server, ServerLevel level, Vec3 center, String id, BrainClient brain,
+                              int deadlineMs, String modelA, List<BattlePokemon> teamA,
+                              String modelB, List<BattlePokemon> teamB) throws IllegalStateException {
+        Match m = new Match(id, server, level, brain, deadlineMs);
+        try {
+            m.chunks.addAll(chunksFor(center));
+            // Spike rule: with nobody online vanilla stops ticking entities unless the chunk is force-loaded.
+            for (ChunkPos c : m.chunks) level.setChunkForced(c.x, c.z, true);
+            m.seats[0] = Seat.spawn(level, center, modelA, modelA, teamA);
+            m.seats[1] = Seat.spawn(level, center.add(6, 0, 0), modelB, modelB, teamB);
+            var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),
+                    new BattleSide(m.seats[0]), new BattleSide(m.seats[1]), false);
+            if (!(result instanceof SuccessfulBattleStart s)) throw new IllegalStateException("battle did not start: " + result);
+            m.battle = s.getBattle();
+        } catch (RuntimeException e) {
+            m.cleanup();
+            throw e;
+        }
+        ScblBridge.MATCHES.put(id, m);
+        ScblBridge.LOG.info("[scbl] {} started", id);
+        return m;
+    }
+
+    public Seat seatOf(BattleActor actor) {
+        for (Seat s : seats) if (s == actor) return s;
+        return null;
+    }
+
+    public int turn() {
+        return battle == null ? 0 : battle.getTurn();
+    }
+
+    // ---- per tick ----
+
+    /** Called once per END_SERVER_TICK. Returns true when the match is over and cleaned up. */
+    boolean tick() {
+        tick++;
+        if (!finished) {
+            if (battle.getEnded()) {
+                BattleActor w = battle.getWinners().isEmpty() ? null : battle.getWinners().get(0);
+                finish(w, "ended");
+            } else if (tick > MAX_TICKS) {
+                abort("timeout");
+            } else {
+                for (Seat seat : seats) driveSeat(seat);
+            }
+        }
+        if (finished && tick >= endAtTick) {
+            cleanup();
+            ScblBridge.LOG.info("[scbl] {} cleaned up", id);
+            return true;
+        }
+        return false;
+    }
+
+    private void driveSeat(Seat seat) {
+        ShowdownActionRequest req = seat.getRequest();
+        if (req == null || req == seat.lastAsked) return;
+        seat.lastAsked = req;
+        if (req.getWait()) return;
+        seat.setMustChoose(true); // makes Cobblemon wait for this seat before sending choices
+        Seat other = seats[0] == seat ? seats[1] : seats[0];
+        JsonObject body;
+        try {
+            Map<String, String> names = new HashMap<>();
+            for (Seat s : seats) for (BattlePokemon bp : s.getPokemonList())
+                names.put(bp.getUuid().toString(), bp.getOriginalPokemon().getSpecies().getName());
+            List<String> lines = new ArrayList<>();
+            for (String m : battle.getShowdownMessages()) lines.addAll(List.of(m.split("\n")));
+            JsonArray log = new JsonArray();
+            for (String l : Choices.publicLog(lines, seat.getShowdownId())) log.add(Choices.rewriteIds(l, names));
+            body = new JsonObject();
+            body.addProperty("match_id", id);
+            body.addProperty("model", seat.modelId);
+            body.addProperty("opponent_model", other.modelId);
+            body.addProperty("seat", seat.getShowdownId());
+            body.addProperty("turn", battle.getTurn());
+            body.addProperty("deadline_ms", deadlineMs);
+            body.add("request", JsonParser.parseString(
+                    Choices.rewriteIds(BattleRegistry.INSTANCE.getGson().toJson(req), names)));
+            body.add("log", log);
+        } catch (RuntimeException e) {
+            applyReply(seat, req, null, e); // could not even build the question: move on at once
+            return;
+        }
+        // The HTTP call is async; the reply is applied on the server thread, never inside choose().
+        seat.inFlight = brain.decide(body);
+        seat.inFlight.whenComplete((reply, err) -> server.execute(() -> applyReply(seat, req, reply, err)));
+    }
+
+    private void applyReply(Seat seat, ShowdownActionRequest asked, JsonObject reply, Throwable err) {
+        if (finished || battle.getEnded() || seat.getRequest() != asked) return; // the request changed: drop
+        String reason = null;
+        List<ShowdownActionResponse> responses = null;
+        if (err != null) {
+            reason = rootName(err);
+        } else {
+            try {
+                String choice = reply.has("choice") && !reply.get("choice").isJsonNull()
+                        ? reply.get("choice").getAsString() : null;
+                var parsed = Choices.parse(choice);
+                if (parsed.isEmpty()) {
+                    reason = "unparseable choice";
+                } else {
+                    boolean[] first = {true};
+                    responses = asked.iterate(seat.getActivePokemon(), (active, moveset, forceSwitch) -> {
+                        if (!first[0]) return RANDOM.choose(active, battle, active.getSide(), moveset, forceSwitch);
+                        first[0] = false;
+                        return convert(asked, active, moveset, forceSwitch, parsed.get());
+                    });
+                }
+            } catch (RuntimeException e) {
+                reason = "illegal choice: " + e.getMessage();
+                responses = null;
+            }
+        }
+        if (responses == null) {
+            ScblBridge.LOG.warn("[scbl] fallback {} {}", seat.getShowdownId(), reason);
+            try {
+                responses = asked.iterate(seat.getActivePokemon(),
+                        (active, moveset, forceSwitch) -> RANDOM.choose(active, battle, active.getSide(), moveset, forceSwitch));
+            } catch (RuntimeException e) {
+                ScblBridge.LOG.error("[scbl] fallback failed for {}: {}", seat.getShowdownId(), e.toString());
+                seat.lastAsked = null; // ask again next tick rather than stall the match
+                return;
+            }
+        }
+        seat.setActionResponses(responses);
+    }
+
+    /** Re-checks the choice against the current request, then converts it. Throws if it is not legal. */
+    private ShowdownActionResponse convert(ShowdownActionRequest req, ActiveBattlePokemon active, ShowdownMoveset moveset,
+                                           boolean forceSwitch, Choices.Choice c) {
+        if (c.kind().equals("move")) {
+            if (forceSwitch || moveset == null) throw new IllegalStateException("move not allowed now");
+            List<InBattleMove> moves = moveset.getMoves();
+            if (c.index() > moves.size()) throw new IllegalStateException("no move " + c.index());
+            InBattleMove m = moves.get(c.index() - 1);
+            if (m.getDisabled()) throw new IllegalStateException("move disabled");
+            if (m.getPp() <= 0 && !"struggle".equals(m.getId())) throw new IllegalStateException("move out of PP");
+            MoveTarget t = m.getTarget();
+            String targetPnx = null;
+            if (t == MoveTarget.normal || t == MoveTarget.any || t == MoveTarget.adjacentFoe) {
+                Targetable opp = active.getOppositeOpponent();
+                targetPnx = opp == null ? null : opp.getPNX();
+            }
+            return new MoveActionResponse(m.getId(), targetPnx, null); // no gimmick, ever
+        }
+        List<ShowdownPokemon> party = req.getSide().getPokemon();
+        if (c.index() > party.size()) throw new IllegalStateException("no pokemon " + c.index());
+        ShowdownPokemon p = party.get(c.index() - 1);
+        if (p.getActive()) throw new IllegalStateException("already active");
+        if (p.getCondition() == null || p.getCondition().endsWith(" fnt")) throw new IllegalStateException("fainted");
+        if (!forceSwitch && moveset != null && moveset.getTrapped()) throw new IllegalStateException("trapped");
+        if (p.getUuid() == null) throw new IllegalStateException("no uuid");
+        return new SwitchActionResponse(p.getUuid());
+    }
+
+    private static String rootName(Throwable t) {
+        while ((t instanceof CompletionException || t instanceof ExecutionException) && t.getCause() != null) t = t.getCause();
+        return t.getClass().getSimpleName();
+    }
+
+    // ---- end ----
+
+    /** Called by BATTLE_VICTORY / BATTLE_FLED, the tick check, /scbl stop and the timeout. */
+    void finish(BattleActor winnerActor, String why) {
+        if (finished) return;
+        finished = true;
+        reason = why;
+        Seat w = winnerActor == null ? null : seatOf(winnerActor);
+        winner = w == null ? "none" : w.getShowdownId();
+        endAtTick = tick + DESPAWN_TICKS;
+        double secs = (System.nanoTime() - startNanos) / 1e9;
+        ScblBridge.LOG.info("[scbl] {} winner={} turns={}", id, winner, turn());
+        JsonObject body = new JsonObject();
+        body.addProperty("match_id", id);
+        body.addProperty("winner", winner);
+        body.addProperty("reason", why);
+        body.addProperty("turns", turn());
+        body.addProperty("duration_s", Math.round(secs));
+        brain.result(body).exceptionally(e -> {
+            ScblBridge.LOG.warn("[scbl] result not delivered: {}", rootName(e));
+            return null;
+        });
+    }
+
+    /** /scbl stop and the safety timeout. */
+    void abort(String why) {
+        if (finished) return;
+        try {
+            battle.end();
+        } catch (RuntimeException e) {
+            ScblBridge.LOG.warn("[scbl] {} battle.end failed: {}", id, e.toString());
+        }
+        finish(null, why);
+    }
+
+    /** Removes the NPCs and any of their Pokémon entities, unforces the chunks, unregisters the match. */
+    void cleanup() {
+        for (Seat s : seats) {
+            if (s == null) continue;
+            for (BattlePokemon bp : s.getPokemonList()) {
+                var e = bp.getEntity();
+                if (e != null) e.discard();
+            }
+            if (s.getNpc() != null) s.getNpc().discard();
+        }
+        for (ChunkPos c : chunks) level.setChunkForced(c.x, c.z, false);
+        ScblBridge.MATCHES.remove(id);
+    }
+}
