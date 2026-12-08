@@ -26,7 +26,10 @@ dependencies {
 // Invariant tests live outside mod/ so the locked-files guard can protect them.
 sourceSets { test { java { srcDir '../tests/locked/java' } } }
 
-test { useJUnitPlatform() }
+test {
+    useJUnitPlatform()
+    environment 'SCBL_BRIDGE_SECRET', 'dummy-for-unit-tests'  // placeholder, not a real secret
+}
 
 tasks.withType(JavaCompile).configureEach { options.release = 21 }
 

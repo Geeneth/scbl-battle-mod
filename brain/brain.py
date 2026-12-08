@@ -27,7 +27,7 @@ from battle import _first_object, build_messages, legal_options, parse_choice
 HERE = Path(__file__).resolve().parent
 MODELS: dict[str, dict] = json.loads((HERE / "models.json").read_text())
 MATCH_DIR = Path(os.environ.get("BRAIN_MATCH_DIR") or HERE / "matches")
-DEFAULT_DEADLINE_MS = 45000
+DEFAULT_DEADLINE_MS = 90000  # keep equal to BrainClient.DEFAULT_DEADLINE_MS in the mod
 MAX_BODY = 4 * 1024 * 1024
 
 _log_lock = threading.Lock()
