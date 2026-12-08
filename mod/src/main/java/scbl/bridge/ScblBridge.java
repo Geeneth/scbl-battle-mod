@@ -135,13 +135,19 @@ public class ScblBridge implements ModInitializer {
 
     /** Reads config/scbl/teams/NAME.txt: one Pokémon per line (Cobblemon properties), blank and # lines skipped. */
     public static List<BattlePokemon> loadTeam(String name) {
+        return loadTeam(name, true);
+    }
+
+    /** {@code op} decides whether a missing-file error shows the path (see ChallengePolicy). */
+    public static List<BattlePokemon> loadTeam(String name, boolean op) {
         if (!TEAM_NAME.matcher(name).matches()) throw new IllegalArgumentException("bad team name '" + name + "'");
         Path file = FabricLoader.getInstance().getConfigDir().resolve("scbl/teams/" + name + ".txt");
         List<String> lines;
         try {
             lines = Files.readAllLines(file);
         } catch (IOException e) {
-            throw new IllegalArgumentException("team file missing: config/scbl/teams/" + name + ".txt");
+            throw new IllegalArgumentException(
+                    ChallengePolicy.teamMissingMessage(op, "config/scbl/teams/" + name + ".txt"));
         }
         List<BattlePokemon> team = new ArrayList<>();
         for (String line : lines) {
@@ -194,7 +200,7 @@ public class ScblBridge implements ModInitializer {
             }
             for (String m : List.of(modelA, modelB))
                 if (!models.containsKey(m)) {
-                    fail(src, "unknown model '" + m + "'; the brain has: " + String.join(", ", models.keySet()));
+                    fail(src, ChallengePolicy.unknownModelMessage(true, m, models.keySet()));
                     return;
                 }
             for (ChunkPos c : Match.chunksFor(arena))
@@ -231,7 +237,7 @@ public class ScblBridge implements ModInitializer {
         if (limitNo.isPresent()) return fail(src, "cannot challenge: " + limitNo.get());
         List<BattlePokemon> theirs;
         try {
-            theirs = loadTeam(teamName);
+            theirs = loadTeam(teamName, op);
         } catch (RuntimeException e) {
             return fail(src, e.getMessage());
         }
@@ -248,7 +254,7 @@ public class ScblBridge implements ModInitializer {
             }
             if (!models.containsKey(model)) {
                 policy.cancel(who);
-                fail(src, "unknown model '" + model + "'; the brain has: " + String.join(", ", models.keySet()));
+                fail(src, ChallengePolicy.unknownModelMessage(op, model, models.keySet()));
                 return;
             }
             // Things may have changed while we waited for the brain.

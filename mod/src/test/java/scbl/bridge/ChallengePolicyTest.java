@@ -84,4 +84,30 @@ class ChallengePolicyTest {
         assertTrue(p.limitRefusal(false, "a", 299_999).isPresent());
         assertTrue(p.limitRefusal(false, "a", 300_000).isEmpty());
     }
+
+    /** The original bug: a player saw every brain model id. */
+    @Test
+    void nonOpUnknownModelShowsNoIds() {
+        String m = ChallengePolicy.unknownModelMessage(false, "nosuch", List.of("claude-sonnet", "gpt-sol"));
+        assertFalse(m.contains("claude-sonnet"));
+        assertFalse(m.contains("gpt-sol"));
+    }
+
+    @Test
+    void opUnknownModelSeesFullList() {
+        String m = ChallengePolicy.unknownModelMessage(true, "nosuch", List.of("claude-sonnet", "gpt-sol"));
+        assertTrue(m.contains("claude-sonnet") && m.contains("gpt-sol"));
+    }
+
+    @Test
+    void nonOpMissingTeamShowsNoPath() {
+        String m = ChallengePolicy.teamMissingMessage(false, "config/scbl/teams/x.txt");
+        assertFalse(m.contains("config"));
+        assertFalse(m.contains(".txt"));
+    }
+
+    @Test
+    void opMissingTeamSeesPath() {
+        assertTrue(ChallengePolicy.teamMissingMessage(true, "config/scbl/teams/x.txt").contains("config/scbl/teams/x.txt"));
+    }
 }

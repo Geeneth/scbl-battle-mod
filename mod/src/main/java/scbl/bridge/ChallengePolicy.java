@@ -16,6 +16,19 @@ public final class ChallengePolicy {
     public static final String MODEL_NOT_ALLOWED = "that model is not available to players";
     public static final String ALREADY_ACTIVE = "you already have a challenge running";
 
+    public static final String TEAM_NOT_FOUND = "that team was not found";
+
+    /** Unknown-model text: ops see every model id the brain has, players see nothing. */
+    public static String unknownModelMessage(boolean op, String model, java.util.Collection<String> brainModels) {
+        if (!op) return MODEL_NOT_ALLOWED;
+        return "unknown model '" + model + "'; the brain has: " + String.join(", ", brainModels);
+    }
+
+    /** Missing-team text: ops see the file path, players do not. */
+    public static String teamMissingMessage(boolean op, String path) {
+        return op ? "team file missing: " + path : TEAM_NOT_FOUND;
+    }
+
     static String cooldownMessage(long secondsLeft) {
         return "you must wait " + secondsLeft + " s before your next challenge";
     }
