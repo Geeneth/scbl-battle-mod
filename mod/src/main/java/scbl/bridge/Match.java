@@ -45,7 +45,10 @@ public final class Match {
     final ServerLevel level;
     final BrainClient brain;
     final int deadlineMs;
+    /** Both model seats in a model-vs-model match; in a player challenge only seats[0] is set. */
     final Seat[] seats = new Seat[2];
+    /** The human's side in a player challenge, else null. */
+    BattleActor human;
     final Set<ChunkPos> chunks = new java.util.LinkedHashSet<>();
     PokemonBattle battle;
     long tick;
@@ -99,6 +102,34 @@ public final class Match {
         return m;
     }
 
+    /** A player challenge: one model seat 4 blocks in front of the player, facing them. */
+    public static Match startChallenge(MinecraftServer server, ServerLevel level, Vec3 playerPos, float playerYaw,
+                                       String id, BrainClient brain, int deadlineMs, String model,
+                                       List<BattlePokemon> team, BattleActor human) throws IllegalStateException {
+        Match m = new Match(id, server, level, brain, deadlineMs);
+        try {
+            double[] spot = Challenge.seatSpot(playerPos.x, playerPos.z, playerYaw);
+            Vec3 pos = new Vec3(spot[0], playerPos.y, spot[1]);
+            m.chunks.add(chunkOf(playerPos));
+            m.chunks.add(chunkOf(pos));
+            // Spike rule: force-load the chunks so the NPC keeps ticking.
+            for (ChunkPos c : m.chunks) level.setChunkForced(c.x, c.z, true);
+            m.seats[0] = Seat.spawn(level, pos, model, model, team);
+            m.seats[0].getNpc().setYRot(Challenge.yawFacing(pos.x, pos.z, playerPos.x, playerPos.z));
+            m.human = human;
+            var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),
+                    new BattleSide(m.seats[0]), new BattleSide(human), false);
+            if (!(result instanceof SuccessfulBattleStart s)) throw new IllegalStateException("battle did not start: " + result);
+            m.battle = s.getBattle();
+        } catch (RuntimeException e) {
+            m.cleanup();
+            throw e;
+        }
+        ScblBridge.MATCHES.put(id, m);
+        ScblBridge.LOG.info("[scbl] {} started", id);
+        return m;
+    }
+
     public Seat seatOf(BattleActor actor) {
         for (Seat s : seats) if (s == actor) return s;
         return null;
@@ -120,7 +151,7 @@ public final class Match {
             } else if (tick > MAX_TICKS) {
                 abort("timeout");
             } else {
-                for (Seat seat : seats) driveSeat(seat);
+                for (Seat seat : seats) if (seat != null) driveSeat(seat);
             }
         }
         if (finished && tick >= endAtTick) {
@@ -137,8 +168,8 @@ public final class Match {
         if (req == seat.lastAsked) {
             // Answered but the request never changed: Showdown rejected it (or the reply was lost). Don't wait forever.
             Seat opp = seats[0] == seat ? seats[1] : seats[0];
-            ShowdownActionRequest oreq = opp.getRequest();
-            boolean oppDone = oreq == null || oreq.getWait() || (oreq == opp.lastAsked && opp.appliedTick >= 0);
+            ShowdownActionRequest oreq = opp == null ? null : opp.getRequest();
+            boolean oppDone = opp == null || oreq == null || oreq.getWait() || (oreq == opp.lastAsked && opp.appliedTick >= 0);
             // Only when the other seat is not still thinking: that wait is its own deadline's business.
             if (seat.appliedTick >= 0 && oppDone && !req.getWait() && tick - seat.appliedTick > STALL_TICKS) {
                 ScblBridge.LOG.warn("[scbl] fallback {} request not accepted", seat.getShowdownId());
@@ -159,7 +190,10 @@ public final class Match {
         JsonObject body;
         try {
             Map<String, String> names = new HashMap<>();
-            for (Seat s : seats) for (BattlePokemon bp : s.getPokemonList())
+            List<BattleActor> actors = new ArrayList<>();
+            for (Seat s : seats) if (s != null) actors.add(s);
+            if (human != null) actors.add(human);
+            for (BattleActor s : actors) for (BattlePokemon bp : s.getPokemonList())
                 names.put(bp.getUuid().toString(), bp.getOriginalPokemon().getSpecies().getName());
             List<String> lines = new ArrayList<>();
             for (String m : battle.getShowdownMessages()) lines.addAll(List.of(m.split("\n")));
@@ -168,7 +202,7 @@ public final class Match {
             body = new JsonObject();
             body.addProperty("match_id", id);
             body.addProperty("model", seat.modelId);
-            body.addProperty("opponent_model", other.modelId);
+            body.addProperty("opponent_model", other == null ? "player" : other.modelId);
             body.addProperty("seat", seat.getShowdownId());
             body.addProperty("turn", battle.getTurn());
             body.addProperty("deadline_ms", deadlineMs);

@@ -1,6 +1,9 @@
 package scbl.bridge;
 
+import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.api.events.CobblemonEvents;
+import com.cobblemon.mod.common.battles.BattleRegistry;
+import com.cobblemon.mod.common.battles.actor.PlayerBattleActor;
 import com.cobblemon.mod.common.api.pokemon.PokemonProperties;
 import com.cobblemon.mod.common.battles.pokemon.BattlePokemon;
 import com.google.gson.Gson;
@@ -61,8 +64,14 @@ public class ScblBridge implements ModInitializer {
         config = loadConfig();
         brain = new BrainClient(config.brainUrl);
         CommandRegistrationCallback.EVENT.register((dispatcher, reg, env) -> dispatcher.register(
-                Commands.literal("scbl").requires(src -> src.hasPermission(2))
-                        .then(Commands.literal("match")
+                Commands.literal("scbl")
+                        .then(Commands.literal("challenge")
+                                .then(Commands.argument("model", StringArgumentType.word())
+                                        .then(Commands.argument("team", StringArgumentType.word())
+                                                .executes(ctx -> challenge(ctx.getSource(),
+                                                        StringArgumentType.getString(ctx, "model"),
+                                                        StringArgumentType.getString(ctx, "team"))))))
+                        .then(Commands.literal("match").requires(src -> src.hasPermission(2))
                                 .then(Commands.argument("modelA", StringArgumentType.word())
                                         .then(Commands.argument("teamA", StringArgumentType.word())
                                                 .then(Commands.argument("modelB", StringArgumentType.word())
@@ -72,11 +81,11 @@ public class ScblBridge implements ModInitializer {
                                                                         StringArgumentType.getString(ctx, "teamA"),
                                                                         StringArgumentType.getString(ctx, "modelB"),
                                                                         StringArgumentType.getString(ctx, "teamB"))))))))
-                        .then(Commands.literal("stop")
+                        .then(Commands.literal("stop").requires(src -> src.hasPermission(2))
                                 .executes(ctx -> stop(ctx.getSource(), null))
                                 .then(Commands.argument("matchId", StringArgumentType.greedyString())
                                         .executes(ctx -> stop(ctx.getSource(), StringArgumentType.getString(ctx, "matchId")))))
-                        .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))));
+                        .then(Commands.literal("status").requires(src -> src.hasPermission(2)).executes(ctx -> status(ctx.getSource())))));
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             for (Match m : new ArrayList<>(MATCHES.values())) {
@@ -192,6 +201,61 @@ public class ScblBridge implements ModInitializer {
                     + "_" + modelA + "-vs-" + modelB;
             try {
                 Match.start(server, arenaLevel, arena, id, brain, config.deadlineMs, modelA, a, modelB, b);
+                say(src, "started " + id);
+            } catch (RuntimeException e) {
+                fail(src, "could not start: " + e.getMessage());
+            }
+        }));
+        return 1;
+    }
+
+    private static int challenge(CommandSourceStack src, String model, String teamName) {
+        if (!(src.getEntity() instanceof net.minecraft.server.level.ServerPlayer player))
+            return fail(src, "only a player can use /scbl challenge");
+        var party = Cobblemon.INSTANCE.getStorage().getParty(player);
+        List<BattlePokemon> mine = party.toBattleTeam();
+        var refusal = Challenge.refusal(BattleRegistry.getBattleByParticipatingPlayer(player) != null, mine.size());
+        if (refusal.isPresent()) return fail(src, "cannot challenge: " + refusal.get());
+        List<BattlePokemon> theirs;
+        try {
+            theirs = loadTeam(teamName);
+        } catch (RuntimeException e) {
+            return fail(src, e.getMessage());
+        }
+        MinecraftServer server = src.getServer();
+        ServerLevel level = player.serverLevel();
+        Vec3 pos = player.position();
+        float yaw = player.getYRot();
+        brain.health().whenComplete((models, err) -> server.execute(() -> {
+            if (err != null) {
+                fail(src, "brain unreachable: " + err.getClass().getSimpleName());
+                return;
+            }
+            if (!models.containsKey(model)) {
+                fail(src, "unknown model '" + model + "'; the brain has: " + String.join(", ", models.keySet()));
+                return;
+            }
+            // Things may have changed while we waited for the brain.
+            var again = Challenge.refusal(BattleRegistry.getBattleByParticipatingPlayer(player) != null,
+                    Cobblemon.INSTANCE.getStorage().getParty(player).toBattleTeam().size());
+            if (again.isPresent()) {
+                fail(src, "cannot challenge: " + again.get());
+                return;
+            }
+            double[] spot = Challenge.seatSpot(pos.x, pos.z, yaw);
+            Vec3 seatPos = new Vec3(spot[0], pos.y, spot[1]);
+            for (ChunkPos c : List.of(Match.chunkOf(pos), Match.chunkOf(seatPos)))
+                for (Match m : MATCHES.values())
+                    if (m.level == level && m.chunks.contains(c)) {
+                        fail(src, "this spot is in use by match " + m.id);
+                        return;
+                    }
+            String id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss"))
+                    + "_" + model + "-vs-" + player.getGameProfile().getName();
+            try {
+                var human = new PlayerBattleActor(player.getUUID(),
+                        Cobblemon.INSTANCE.getStorage().getParty(player).toBattleTeam());
+                Match.startChallenge(server, level, pos, yaw, id, brain, config.deadlineMs, model, theirs, human);
                 say(src, "started " + id);
             } catch (RuntimeException e) {
                 fail(src, "could not start: " + e.getMessage());
