@@ -159,7 +159,7 @@ def decide(body: dict) -> dict:
 
 def result(body: dict) -> dict:
     append_log(body.get("match_id"), {"result": True, **{k: body.get(k) for k in
-               ("match_id", "winner", "reason", "turns", "duration_s")}})
+               ("match_id", "winner", "winner_name", "seats", "reason", "turns", "duration_s")}})
     return {"ok": True}
 
 

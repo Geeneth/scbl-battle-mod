@@ -322,16 +322,15 @@ public final class Match {
         finished = true;
         reason = why;
         Seat w = winnerActor == null ? null : seatOf(winnerActor);
-        winner = w == null ? "none" : w.getShowdownId();
+        boolean humanWon = winnerActor != null && winnerActor == human;
+        // A player's win is p2 (the human side in a challenge), never "none".
+        winner = w != null ? w.getShowdownId() : humanWon ? "p2" : "none";
         endAtTick = tick + DESPAWN_TICKS;
         double secs = (System.nanoTime() - startNanos) / 1e9;
         ScblBridge.LOG.info("[scbl] {} winner={} turns={}", id, winner, turn());
-        JsonObject body = new JsonObject();
-        body.addProperty("match_id", id);
-        body.addProperty("winner", winner);
-        body.addProperty("reason", why);
-        body.addProperty("turns", turn());
-        body.addProperty("duration_s", Math.round(secs));
+        String p1Name = seats[0] == null ? null : seats[0].modelId;
+        String p2Name = seats[1] != null ? seats[1].modelId : human == null ? null : human.getName().getString();
+        JsonObject body = ResultInfo.body(id, winner, p1Name, p2Name, why, turn(), Math.round(secs));
         brain.result(body).exceptionally(e -> {
             ScblBridge.LOG.warn("[scbl] result not delivered: {}", rootName(e));
             return null;
