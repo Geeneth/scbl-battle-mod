@@ -10,8 +10,9 @@ AI models play Cobblemon singles battles in Minecraft as NPC trainers, against e
 **Secrets (env vars only, never in files):** set the same `SCBL_BRIDGE_SECRET` on the Crafty server and the brain. Models also need their `api_key_env` (e.g. `OPENROUTER_API_KEY`) on the brain.
 
 **Run the brain on ZimaOS:**
-`docker build -t scbl-brain brain && docker run -d -p 127.0.0.1:8765:8765 -e SCBL_BRIDGE_SECRET -e OPENROUTER_API_KEY scbl-brain`
-The brain must never face the internet. If the Minecraft server is on another machine, publish on the LAN address instead of 127.0.0.1, never on all interfaces, and set `brainUrl` in `config/scbl-bridge.json`.
+`docker build -f brain/Dockerfile -t scbl-brain . && docker run -d -p <server home network address>:8765:8765 -e SCBL_BRIDGE_SECRET -e OPENROUTER_API_KEY scbl-brain`
+Run the build from the repo root. Replace `<server home network address>` with the server's home network (LAN) IP; never publish on all addresses (no bare `-p 8765:8765`, no `0.0.0.0`). Set `brainUrl` in `config/scbl-bridge.json` to `http://<that address>:8765`.
+The brain needs `SCBL_BRIDGE_SECRET` and refuses to start without it. Run outside Docker, it listens on 127.0.0.1 by default; the Docker image sets `BRAIN_HOST=0.0.0.0` itself (inside the container only). The brain must never face the internet.
 
 **Teams:** `config/scbl/teams/NAME.txt`, one Pokémon per line in Cobblemon properties (`species level=50 ability=... moves=a,b,c,d ...`). Blank lines and `#` lines are skipped. Names use letters, digits, `_` and `-`.
 

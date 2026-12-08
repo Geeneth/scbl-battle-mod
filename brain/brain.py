@@ -6,7 +6,7 @@ Routes (every one needs "Authorization: Bearer $SCBL_BRIDGE_SECRET", else 401):
   POST /result  -> {"ok": true}
   POST /fallback -> {"ok": true}   the mod replaced a decision (timeout, illegal choice, stall); logged as mod_fallback
 
-Run: SCBL_BRIDGE_SECRET=... python3 brain.py   (BRAIN_HOST / BRAIN_PORT override 0.0.0.0:8765)
+Run: SCBL_BRIDGE_SECRET=... python3 brain.py   (BRAIN_HOST / BRAIN_PORT override 127.0.0.1:8765)
 Keys only ever come from each model's api_key_env; nothing secret is logged.
 """
 import hashlib
@@ -285,10 +285,14 @@ def make_server(host: str, port: int) -> ThreadingHTTPServer:
     return ThreadingHTTPServer((host, port), Handler)
 
 
+def resolve_host() -> str:
+    return os.environ.get("BRAIN_HOST", "127.0.0.1")
+
+
 def main() -> None:
     if not _secret():
         sys.exit("SCBL_BRIDGE_SECRET is not set; refusing to start")
-    host = os.environ.get("BRAIN_HOST", "0.0.0.0")
+    host = resolve_host()
     port = int(os.environ.get("BRAIN_PORT", "8765"))
     server = make_server(host, port)
     print(f"brain listening on {host}:{port} with models {', '.join(MODELS)}", flush=True)
