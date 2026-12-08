@@ -18,7 +18,7 @@ mkdir -p config/scbl/teams
 printf 'charizard level=50\nblastoise level=50\nvenusaur level=50\n' > config/scbl/teams/a.txt
 printf 'pikachu level=50\ngengar level=50\nsnorlax level=50\n' > config/scbl/teams/b.txt
 BRAIN_PORT=${BRAIN_PORT:-18765}
-printf '{"brainUrl":"http://127.0.0.1:%s","arena":{"dimension":"minecraft:overworld","x":0,"y":-60,"z":0},"deadlineMs":45000}\n' "$BRAIN_PORT" > config/scbl-bridge.json
+printf '{"brainUrl":"http://127.0.0.1:%s","arena":{"dimension":"minecraft:overworld","x":0,"y":-60,"z":0},"deadlineMs":45000,"brainTimeoutMs":3000}\n' "$BRAIN_PORT" > config/scbl-bridge.json
 # A throwaway secret for this run only; never written to a file or the log.
 export SCBL_BRIDGE_SECRET=${SCBL_BRIDGE_SECRET:-smoke-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')}
 rm -rf brain-matches; mkdir brain-matches
@@ -29,9 +29,9 @@ exec 3<>cmds   # hold the fifo open so the server never sees EOF
 "${JAVA_HOME:+$JAVA_HOME/bin/}java" -Xmx3G -jar fabric-server-launch.jar nogui <cmds >"$LOG" 2>&1 &
 PID=$!
 BRAIN_PID=
-start_brain() {
-  BRAIN_HOST=127.0.0.1 BRAIN_PORT=$BRAIN_PORT BRAIN_MATCH_DIR="$PWD/brain-matches" \
-    python3 ../brain/brain.py >brain.log 2>&1 &
+start_brain() { # [script]; slow-brain.py answers p1's turn 2 after the mod's 3 s timeout
+  BRAIN_HOST=127.0.0.1 BRAIN_PORT=$BRAIN_PORT BRAIN_MATCH_DIR="$PWD/brain-matches" BRAIN_SLOW_S=6 \
+    python3 "../${1:-brain/brain.py}" >brain.log 2>&1 &
   BRAIN_PID=$!
   for _ in $(seq 30); do
     curl -fs -H "Authorization: Bearer $SCBL_BRIDGE_SECRET" "http://127.0.0.1:$BRAIN_PORT/health" >/dev/null 2>&1 && return
@@ -71,7 +71,7 @@ send "scbl match random a random b"
 wait_log 'winner=' 600
 ID1=$(grep -o '\[scbl\] [^ ]* winner=' "$LOG" | head -1 | cut -d' ' -f2)
 [ "$(log_lines '|error|')" = 0 ] || fail "|error| lines in the server log"
-[ "$(log_lines '\[scbl\] fallback')" = 0 ] || fail "mod fallbacks in a healthy match"
+[ "$(log_lines '\[scbl\] fallback p[0-9]')" = 0 ] || fail "mod fallbacks in a healthy match"
 wait_log "\[scbl\] $ID1 cleaned up" 60
 grep -q -- "$ID1 cleaned up" "$LOG" || fail "NPCs not despawned"
 send "forceload query"
@@ -88,11 +88,43 @@ assert rows[-1].get("result"), "no final result line"
 PY
 echo "smoke: match 1 ok ($ID1)"
 
-# ---- 2. failure drill: kill the brain after turn 2, the match must still end ----
-FALLBACKS_BEFORE=$(log_lines '\[scbl\] fallback')
+# ---- 2. timeout drill: the brain is UP but answers one turn after the mod's timeout ----
+# Every "[scbl] fallback pN reason" server-log line must be one mod_fallback line in the match jsonl (same seat and
+# turn), and the decision the brain logged late must read as a fallback. Fallbacks while the brain is DOWN (drill 3)
+# can't be reported: nothing is there to receive them, so they only show in the server log.
+stop_brain; start_brain scripts/slow-brain.py
+TIMEOUTS_BEFORE=$(log_lines '\[scbl\] fallback p[0-9]')
+send "scbl match random a random b"
+wait_log "winner=" 600  # match 1's winner line is already there; wait for the second one below
+n=0; until [ "$(grep -c 'winner=' "$LOG")" -ge 2 ]; do
+  kill -0 "$PID" 2>/dev/null || fail "server exited in the timeout drill"
+  sleep 1; n=$((n + 1)); [ "$n" -ge 600 ] && fail "timeout drill match never ended"
+done
+IDT=$(grep -o '\[scbl\] [^ ]* winner=' "$LOG" | sed -n 2p | cut -d' ' -f2)
+sleep 8  # the late decision is logged ~6 s after the mod gave up
+TIMEOUTS=$(( $(log_lines '\[scbl\] fallback p[0-9]') - TIMEOUTS_BEFORE ))
+[ "$TIMEOUTS" -ge 1 ] || fail "timeout drill: the mod never timed out"
+grep -q 'fallback p[0-9] .*Timeout' "$LOG" || fail "timeout drill: not a timeout"
+python3 -I - "brain-matches/$IDT.jsonl" "$TIMEOUTS" <<'PY' || fail "timeout drill: brain log does not match the server log"
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+rep = [r for r in rows if r.get("mod_fallback")]
+assert len(rep) == int(sys.argv[2]), f"{len(rep)} mod_fallback lines vs {sys.argv[2]} server-log fallbacks"
+assert any(r["seat"] == "p1" and r["turn"] == 2 and "Timeout" in r["reason"] for r in rep), "no p1 turn 2 timeout"
+for r in rep:
+    d = [x for x in rows if not x.get("mod_fallback") and not x.get("result") and x.get("options")
+         and x["seat"] == r["seat"] and x["turn"] == r["turn"]]
+    assert d and all(x["fallback"] and x.get("replaced_by_mod") for x in d), f"replaced decision not marked: {r}"
+PY
+wait_log "$IDT cleaned up" 60
+echo "smoke: timeout drill ok ($IDT, $TIMEOUTS fallbacks)"
+stop_brain; start_brain
+
+# ---- 3. failure drill: kill the brain after turn 2, the match must still end ----
+FALLBACKS_BEFORE=$(log_lines '\[scbl\] fallback p[0-9]')
 send "scbl match random a random b"
 sleep 3
-ID2=$(ls -t brain-matches | grep -v "^$ID1" | head -1 | sed 's/\.jsonl$//')
+ID2=$(ls -t brain-matches | grep -v "^$ID1" | grep -v "^$IDT" | head -1 | sed 's/\.jsonl$//')
 n=0
 until [ -n "$ID2" ] && python3 -I - "brain-matches/$ID2.jsonl" <<'PY'
 import json, sys
@@ -104,11 +136,11 @@ sys.exit(0 if any((r.get("turn") or 0) >= 2 for r in rows) else 1)
 PY
 do
   sleep 0.3; n=$((n + 1)); [ "$n" -ge 2000 ] && fail "match 2 never reached turn 2"
-  [ -z "$ID2" ] && ID2=$(ls -t brain-matches | grep -v "^$ID1" | head -1 | sed 's/\.jsonl$//')
+  [ -z "$ID2" ] && ID2=$(ls -t brain-matches | grep -v "^$ID1" | grep -v "^$IDT" | head -1 | sed 's/\.jsonl$//')
 done
 stop_brain
 wait_log "$ID2 winner=" 600
-[ "$(log_lines '\[scbl\] fallback')" -gt "$FALLBACKS_BEFORE" ] || fail "brain was killed but no [scbl] fallback lines"
+[ "$(log_lines '\[scbl\] fallback p[0-9]')" -gt "$FALLBACKS_BEFORE" ] || fail "brain was killed but no [scbl] fallback lines"
 [ "$(log_lines '|error|')" = 0 ] || fail "|error| lines in the server log"
 wait_log "$ID2 cleaned up" 60
 echo "smoke: failure drill ok ($ID2)"
