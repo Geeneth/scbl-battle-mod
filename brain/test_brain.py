@@ -163,6 +163,15 @@ def test_logs():
     assert d["prompt_sha"] == hashlib.sha256(json.dumps(msgs).encode()).hexdigest()
     assert d["messages"] == msgs
     assert r["winner"] == "p1" and r["reason"] == "victory" and r["turns"] == 12 and "time" in r
+    assert r["winner_name"] is None and r["seats"] is None  # old-style result still parses
+
+
+def test_result_names():
+    body = {"match_id": "named", "winner": "p2", "winner_name": "Steve",
+            "seats": {"p1": "random", "p2": "Steve"}, "reason": "victory", "turns": 3, "duration_s": 4}
+    assert call("/result", body)[1] == {"ok": True}
+    r = read_log("named")[-1]
+    assert r["winner_name"] == "Steve" and r["seats"] == {"p1": "random", "p2": "Steve"}
 
 
 def test_log_holds_retry_messages():
