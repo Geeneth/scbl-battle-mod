@@ -4,6 +4,7 @@ Routes (every one needs "Authorization: Bearer $SCBL_BRIDGE_SECRET", else 401):
   GET  /health  -> {"ok": true, "models": {id: display name}}
   POST /decide  -> {"choice": str|null, "reasoning": str, "fallback": bool}
   POST /result  -> {"ok": true}
+  POST /fallback -> {"ok": true}   the mod replaced a decision (timeout, illegal choice, stall); logged as mod_fallback
 
 Run: SCBL_BRIDGE_SECRET=... python3 brain.py   (BRAIN_HOST / BRAIN_PORT override 0.0.0.0:8765)
 Keys only ever come from each model's api_key_env; nothing secret is logged.
@@ -163,6 +164,14 @@ def result(body: dict) -> dict:
     return {"ok": True}
 
 
+def fallback(body: dict) -> dict:
+    """The mod applied its own random choice for this seat and turn: the decision logged for it was NOT played."""
+    _check_types(body)
+    append_log(body.get("match_id"), {"mod_fallback": True, "replaces_decision": True,
+               "seat": body.get("seat"), "turn": body.get("turn"), "reason": str(body.get("reason") or "")[:200]})
+    return {"ok": True}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, status: int, obj, headers: dict | None = None) -> None:
         data = json.dumps(obj).encode()
@@ -190,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
-        route = {"/decide": decide, "/result": result}.get(self.path)
+        route = {"/decide": decide, "/result": result, "/fallback": fallback}.get(self.path)
         if route is None:
             return self._send(404, {"error": "not found"})
         raw_length = (self.headers.get("Content-Length") or "0").strip()

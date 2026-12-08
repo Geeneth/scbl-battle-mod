@@ -71,4 +71,9 @@ public final class BrainClient {
     public CompletableFuture<JsonObject> result(JsonObject body) {
         return post("/result", body);
     }
+
+    /** Tells the brain the mod replaced this seat's decision, so its log shows what was really played. */
+    public CompletableFuture<JsonObject> fallback(JsonObject body) {
+        return post("/fallback", body);
+    }
 }
