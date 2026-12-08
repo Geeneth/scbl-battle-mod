@@ -3,5 +3,7 @@
 FROM python:3.12-slim
 WORKDIR /app
 COPY brain/ /app/
+# Nothing outside a container can reach 127.0.0.1 inside it, so the image listens on all of its own addresses.
+ENV BRAIN_HOST=0.0.0.0
 EXPOSE 8765
 CMD ["python", "brain.py"]
