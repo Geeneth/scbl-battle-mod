@@ -20,7 +20,7 @@ public final class Choices {
     /**
      * The log a model may see. For each "|split|pN" with pN != seat, the line right after it
      * (the private exact-HP copy) is dropped. "|split|" lines themselves, "|request|", "|t:|"
-     * and empty lines are dropped too. Our own seat keeps its exact-HP line.
+     * and empty lines are dropped too. Only an allowlist of public protocol lines passes (the other seat's |pp_update| is dropped). Our own seat keeps its exact-HP line.
      */
     public static List<String> publicLog(List<String> showdownLines, String seat) {
         List<String> out = new ArrayList<>();
@@ -35,10 +35,24 @@ public final class Choices {
                 skipNext = !line.substring("|split|".length()).equals(seat);
                 continue;
             }
-            if (line.startsWith("|request|") || line.startsWith("|t:|")) continue;
+            if (!isPublic(line, seat)) continue;
             out.add(line);
         }
         return out;
+    }
+
+    private static final java.util.Set<String> PUBLIC_COMMANDS = java.util.Set.of(
+            "switch", "drag", "move", "turn", "faint", "win", "tie", "player", "teamsize", "gen",
+            "start", "upkeep", "detailschange", "replace", "cant", "swap", "rule", "tier");
+
+    /** Allowlist: only known public protocol lines pass. Everything else (|pp_update|, |error|, ...) is dropped. */
+    private static boolean isPublic(String line, String seat) {
+        if (!line.startsWith("|")) return false;
+        int end = line.indexOf('|', 1);
+        String cmd = end < 0 ? line.substring(1) : line.substring(1, end);
+        if (cmd.startsWith("-")) return true;
+        if (cmd.equals("pp_update")) return end >= 0 && line.startsWith(seat + ":", end + 1);
+        return PUBLIC_COMMANDS.contains(cmd);
     }
 
     /** Replaces every UUID that has an entry in the map with its name; unknown UUIDs are kept. */
