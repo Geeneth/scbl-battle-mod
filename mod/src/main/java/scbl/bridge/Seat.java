@@ -23,6 +23,8 @@ public class Seat extends NPCBattleActor {
     public CompletableFuture<JsonObject> inFlight;
     /** Match tick at which an answer was last applied for lastAsked; -1 if none. */
     public long appliedTick = -1;
+    /** The choice text last applied for lastAsked (for the stall log line); null if none. */
+    public String lastChoice;
 
     private Seat(NPCEntity npc, List<BattlePokemon> team, String modelId, String displayName) {
         super(npc, team, 5, new RandomBattleAI());

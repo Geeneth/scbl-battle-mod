@@ -36,8 +36,7 @@ import java.util.concurrent.ExecutionException;
 /** One model-vs-model match: arena chunk, two seats, the per-tick seat loop, and end/cleanup. */
 public final class Match {
     static final int DESPAWN_TICKS = 200; // 10 s after the end
-    static final int STALL_TICKS = 20 * 15; // an answered request that never changes is redone at random after 15 s
-    static final int MAX_TICKS = 20 * 60 * 30; // safety net: a match never runs past 30 minutes
+        static final int MAX_TICKS = 20 * 60 * 30; // safety net: a match never runs past 30 minutes
     private static final RandomBattleAI RANDOM = new RandomBattleAI();
 
     public final String id;
@@ -173,10 +172,13 @@ public final class Match {
             ShowdownActionRequest oreq = opp == null ? null : opp.getRequest();
             boolean oppDone = opp == null || oreq == null || oreq.getWait() || (oreq == opp.lastAsked && opp.appliedTick >= 0);
             // Only when the other seat is not still thinking: that wait is its own deadline's business.
-            if (seat.appliedTick >= 0 && oppDone && !req.getWait() && tick - seat.appliedTick > STALL_TICKS) {
-                ScblBridge.LOG.warn("[scbl] fallback {} request not accepted", seat.getShowdownId());
+            long oppApplied = opp != null && oreq != null && !oreq.getWait() && oreq == opp.lastAsked ? opp.appliedTick : -1;
+            if (oppDone && !req.getWait() && Stall.stalled(tick, seat.appliedTick, oppApplied)) {
+                ScblBridge.LOG.warn("[scbl] fallback {} request not accepted (rejected choice: {})",
+                        seat.getShowdownId(), seat.lastChoice);
                 try {
                     seat.appliedTick = tick;
+                    seat.lastChoice = "random (stall fallback)";
                     seat.setActionResponses(randomResponses(seat, req));
                 } catch (RuntimeException e) {
                     ScblBridge.LOG.error("[scbl] stall fallback failed for {}: {}", seat.getShowdownId(), e.toString());
@@ -224,12 +226,14 @@ public final class Match {
         if (finished || battle.getEnded() || seat.getRequest() != asked) return; // the request changed: drop
         String reason = null;
         List<ShowdownActionResponse> responses = null;
+        seat.lastChoice = null;
         if (err != null) {
             reason = rootName(err);
         } else {
             try {
                 String choice = reply.has("choice") && !reply.get("choice").isJsonNull()
                         ? reply.get("choice").getAsString() : null;
+                seat.lastChoice = choice;
                 var parsed = Choices.parse(choice);
                 if (parsed.isEmpty()) {
                     reason = "unparseable choice";
@@ -248,6 +252,7 @@ public final class Match {
         }
         if (responses == null) {
             ScblBridge.LOG.warn("[scbl] fallback {} {}", seat.getShowdownId(), reason);
+            seat.lastChoice = "random (" + reason + ")";
             try {
                 responses = randomResponses(seat, asked);
             } catch (RuntimeException e) {
