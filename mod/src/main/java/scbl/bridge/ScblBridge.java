@@ -47,6 +47,10 @@ public class ScblBridge implements ModInitializer {
         String brainUrl = "http://127.0.0.1:8765";
         Arena arena = new Arena();
         int deadlineMs = 45000;
+        /** Models non-op players may challenge with; null (missing) means the default. */
+        List<String> playerModels;
+        /** Seconds a non-op player waits between challenges; null (missing) means the default. */
+        Integer challengeCooldownSeconds;
 
         static final class Arena {
             String dimension = "minecraft:overworld";
@@ -58,11 +62,13 @@ public class ScblBridge implements ModInitializer {
 
     static Config config = new Config();
     static BrainClient brain;
+    static ChallengePolicy policy = new ChallengePolicy(null, null);
 
     @Override
     public void onInitialize() {
         config = loadConfig();
         brain = new BrainClient(config.brainUrl);
+        policy = new ChallengePolicy(config.playerModels, config.challengeCooldownSeconds);
         CommandRegistrationCallback.EVENT.register((dispatcher, reg, env) -> dispatcher.register(
                 Commands.literal("scbl")
                         .then(Commands.literal("challenge")
@@ -216,22 +222,32 @@ public class ScblBridge implements ModInitializer {
         List<BattlePokemon> mine = party.toBattleTeam();
         var refusal = Challenge.refusal(BattleRegistry.getBattleByParticipatingPlayer(player) != null, mine.size());
         if (refusal.isPresent()) return fail(src, "cannot challenge: " + refusal.get());
+        // Limits are checked before anything goes to the brain.
+        final boolean op = src.hasPermission(2);
+        final String who = player.getUUID().toString();
+        var modelNo = policy.modelRefusal(op, model);
+        if (modelNo.isPresent()) return fail(src, "cannot challenge: " + modelNo.get());
+        var limitNo = policy.limitRefusal(op, who, System.currentTimeMillis());
+        if (limitNo.isPresent()) return fail(src, "cannot challenge: " + limitNo.get());
         List<BattlePokemon> theirs;
         try {
             theirs = loadTeam(teamName);
         } catch (RuntimeException e) {
             return fail(src, e.getMessage());
         }
+        if (!op) policy.begin(who, System.currentTimeMillis());
         MinecraftServer server = src.getServer();
         ServerLevel level = player.serverLevel();
         Vec3 pos = player.position();
         float yaw = player.getYRot();
         brain.health().whenComplete((models, err) -> server.execute(() -> {
             if (err != null) {
+                policy.cancel(who);
                 fail(src, "brain unreachable: " + err.getClass().getSimpleName());
                 return;
             }
             if (!models.containsKey(model)) {
+                policy.cancel(who);
                 fail(src, "unknown model '" + model + "'; the brain has: " + String.join(", ", models.keySet()));
                 return;
             }
@@ -239,6 +255,7 @@ public class ScblBridge implements ModInitializer {
             var again = Challenge.refusal(BattleRegistry.getBattleByParticipatingPlayer(player) != null,
                     Cobblemon.INSTANCE.getStorage().getParty(player).toBattleTeam().size());
             if (again.isPresent()) {
+                policy.cancel(who);
                 fail(src, "cannot challenge: " + again.get());
                 return;
             }
@@ -247,6 +264,7 @@ public class ScblBridge implements ModInitializer {
             for (ChunkPos c : List.of(Match.chunkOf(pos), Match.chunkOf(seatPos)))
                 for (Match m : MATCHES.values())
                     if (m.level == level && m.chunks.contains(c)) {
+                        policy.cancel(who);
                         fail(src, "this spot is in use by match " + m.id);
                         return;
                     }
@@ -255,9 +273,11 @@ public class ScblBridge implements ModInitializer {
             try {
                 var human = new PlayerBattleActor(player.getUUID(),
                         Cobblemon.INSTANCE.getStorage().getParty(player).toBattleTeam());
-                Match.startChallenge(server, level, pos, yaw, id, brain, config.deadlineMs, model, theirs, human);
+                Match.startChallenge(server, level, pos, yaw, id, brain, config.deadlineMs, model, theirs, human)
+                        .challenger = who;
                 say(src, "started " + id);
             } catch (RuntimeException e) {
+                policy.cancel(who);
                 fail(src, "could not start: " + e.getMessage());
             }
         }));

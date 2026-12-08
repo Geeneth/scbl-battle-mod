@@ -54,6 +54,8 @@ public final class Match {
     long tick;
     long endAtTick = -1;
     boolean finished;
+    /** Non-op challenger whose active-challenge slot this match holds; freed in cleanup. */
+    String challenger;
     String winner = "none";
     String reason = "";
     private final long startNanos = System.nanoTime();
@@ -354,5 +356,6 @@ public final class Match {
         }
         for (ChunkPos c : chunks) level.setChunkForced(c.x, c.z, false);
         ScblBridge.MATCHES.remove(id);
+        if (challenger != null) ScblBridge.policy.end(challenger);
     }
 }
