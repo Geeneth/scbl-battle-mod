@@ -47,6 +47,8 @@ public class ScblBridge implements ModInitializer {
         String brainUrl = "http://127.0.0.1:8765";
         Arena arena = new Arena();
         int deadlineMs = 45000;
+        /** How long the mod waits for the brain before it plays a fallback; tests shorten it. */
+        int brainTimeoutMs = 60000;
         /** Models non-op players may challenge with; null (missing) means the default. */
         List<String> playerModels;
         /** Seconds a non-op player waits between challenges; null (missing) means the default. */
@@ -67,7 +69,7 @@ public class ScblBridge implements ModInitializer {
     @Override
     public void onInitialize() {
         config = loadConfig();
-        brain = new BrainClient(config.brainUrl);
+        brain = new BrainClient(config.brainUrl, java.time.Duration.ofMillis(Math.max(1000, config.brainTimeoutMs)));
         policy = new ChallengePolicy(config.playerModels, config.challengeCooldownSeconds);
         CommandRegistrationCallback.EVENT.register((dispatcher, reg, env) -> dispatcher.register(
                 Commands.literal("scbl")

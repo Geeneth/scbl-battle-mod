@@ -16,26 +16,32 @@ import java.util.concurrent.TimeUnit;
 
 /** Async HTTP client for the brain. Never blocks the caller; the bearer comes only from SCBL_BRIDGE_SECRET. */
 public final class BrainClient {
-    public static final Duration TIMEOUT = Duration.ofSeconds(60); // model deadline 45 s + 15 s
+    public static final Duration TIMEOUT = Duration.ofSeconds(60); // model deadline 45 s + 15 s (default)
     private static final Gson GSON = new Gson();
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final String baseUrl;
+    private final Duration timeout;
 
     public BrainClient(String baseUrl) {
+        this(baseUrl, TIMEOUT);
+    }
+
+    public BrainClient(String baseUrl, Duration timeout) {
+        this.timeout = timeout;
         this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
     }
 
     private HttpRequest.Builder request(String path) {
         String secret = System.getenv("SCBL_BRIDGE_SECRET");
         if (secret == null || secret.isEmpty()) throw new IllegalStateException("SCBL_BRIDGE_SECRET is not set");
-        return HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(TIMEOUT)
+        return HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(timeout)
                 .header("Authorization", "Bearer " + secret);
     }
 
     private CompletableFuture<JsonObject> send(HttpRequest req) {
         return http.sendAsync(req, HttpResponse.BodyHandlers.ofString())
-                .orTimeout(TIMEOUT.toSeconds(), TimeUnit.SECONDS)
+                .orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
                 .thenApply(r -> {
                     if (r.statusCode() != 200) throw new IllegalStateException("brain HTTP " + r.statusCode());
                     return JsonParser.parseString(r.body()).getAsJsonObject();
@@ -70,5 +76,10 @@ public final class BrainClient {
 
     public CompletableFuture<JsonObject> result(JsonObject body) {
         return post("/result", body);
+    }
+
+    /** Tells the brain the mod replaced this seat's decision, so its log shows what was really played. */
+    public CompletableFuture<JsonObject> fallback(JsonObject body) {
+        return post("/fallback", body);
     }
 }

@@ -4,6 +4,7 @@ Routes (every one needs "Authorization: Bearer $SCBL_BRIDGE_SECRET", else 401):
   GET  /health  -> {"ok": true, "models": {id: display name}}
   POST /decide  -> {"choice": str|null, "reasoning": str, "fallback": bool}
   POST /result  -> {"ok": true}
+  POST /fallback -> {"ok": true}   the mod replaced a decision (timeout, illegal choice, stall); logged as mod_fallback
 
 Run: SCBL_BRIDGE_SECRET=... python3 brain.py   (BRAIN_HOST / BRAIN_PORT override 0.0.0.0:8765)
 Keys only ever come from each model's api_key_env; nothing secret is logged.
@@ -74,9 +75,44 @@ def append_log(match_id, record: dict) -> None:
     record = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **record}
     line = json.dumps(record, ensure_ascii=False) + "\n"
     with _log_lock:
+        if "seat" in record and not record.get("result") and not record.get("mod_fallback") and record.get("options") \
+                and (_safe_match_id(match_id), record["seat"], record.get("turn")) in _mod_fallbacks:
+            _mark_replaced(record)  # the mod already gave up on this decision before it was logged
+            line = json.dumps(record, ensure_ascii=False) + "\n"
         MATCH_DIR.mkdir(parents=True, exist_ok=True)
         with open(MATCH_DIR / f"{_safe_match_id(match_id)}.jsonl", "a", encoding="utf-8") as f:
             f.write(line)
+
+
+_mod_fallbacks: set = set()  # (match_id, seat, turn) the mod replaced; guarded by _log_lock
+
+
+def _mark_replaced(rec: dict) -> dict:
+    rec["fallback"], rec["replaced_by_mod"] = True, True
+    return rec
+
+
+def note_mod_fallback(match_id, seat, turn) -> None:
+    """Marks the decision the mod replaced: now if it is already logged, else when it is (a late reply)."""
+    key = (_safe_match_id(match_id), seat, turn)
+    with _log_lock:
+        _mod_fallbacks.add(key)
+        path = MATCH_DIR / f"{key[0]}.jsonl"
+        if not path.exists():
+            return
+        out = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                rec = None
+            if (isinstance(rec, dict) and not rec.get("result") and not rec.get("mod_fallback") and rec.get("options")
+                    and rec.get("seat") == seat and rec.get("turn") == turn):
+                line = json.dumps(_mark_replaced(rec), ensure_ascii=False)
+            out.append(line)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def _reasoning(raw) -> str:
@@ -163,6 +199,15 @@ def result(body: dict) -> dict:
     return {"ok": True}
 
 
+def fallback(body: dict) -> dict:
+    """The mod applied its own random choice for this seat and turn: the decision logged for it was NOT played."""
+    _check_types(body)
+    note_mod_fallback(body.get("match_id"), body.get("seat"), body.get("turn"))
+    append_log(body.get("match_id"), {"mod_fallback": True, "replaces_decision": True,
+               "seat": body.get("seat"), "turn": body.get("turn"), "reason": str(body.get("reason") or "")[:200]})
+    return {"ok": True}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, status: int, obj, headers: dict | None = None) -> None:
         data = json.dumps(obj).encode()
@@ -190,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
-        route = {"/decide": decide, "/result": result}.get(self.path)
+        route = {"/decide": decide, "/result": result, "/fallback": fallback}.get(self.path)
         if route is None:
             return self._send(404, {"error": "not found"})
         raw_length = (self.headers.get("Content-Length") or "0").strip()

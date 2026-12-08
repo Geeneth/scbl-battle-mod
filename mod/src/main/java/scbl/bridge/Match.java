@@ -179,6 +179,7 @@ public final class Match {
                 try {
                     seat.appliedTick = tick;
                     seat.lastChoice = "random (stall fallback)";
+                    reportFallback(seat, "request not accepted");
                     seat.setActionResponses(randomResponses(seat, req));
                 } catch (RuntimeException e) {
                     ScblBridge.LOG.error("[scbl] stall fallback failed for {}: {}", seat.getShowdownId(), e.toString());
@@ -253,6 +254,7 @@ public final class Match {
         if (responses == null) {
             ScblBridge.LOG.warn("[scbl] fallback {} {}", seat.getShowdownId(), reason);
             seat.lastChoice = "random (" + reason + ")";
+            reportFallback(seat, reason);
             try {
                 responses = randomResponses(seat, asked);
             } catch (RuntimeException e) {
@@ -263,6 +265,19 @@ public final class Match {
         }
         seat.appliedTick = tick;
         seat.setActionResponses(responses);
+    }
+
+    /** Fire and forget: the brain writes it into the match's jsonl. Never blocks the server thread. */
+    private void reportFallback(Seat seat, String why) {
+        JsonObject body = new JsonObject();
+        body.addProperty("match_id", id);
+        body.addProperty("seat", seat.getShowdownId());
+        body.addProperty("turn", battle.getTurn());
+        body.addProperty("reason", why);
+        brain.fallback(body).exceptionally(e -> {
+            ScblBridge.LOG.warn("[scbl] fallback report not delivered: {}", rootName(e));
+            return null;
+        });
     }
 
     private List<ShowdownActionResponse> randomResponses(Seat seat, ShowdownActionRequest asked) {
