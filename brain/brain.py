@@ -85,7 +85,23 @@ def _reasoning(raw) -> str:
     return r if isinstance(r, str) else ""
 
 
+class BadRequest(ValueError):
+    """The body is JSON but a field has the wrong type: the handler answers 400."""
+
+
+_FIELD_TYPES = {"match_id": str, "model": str, "seat": str, "opponent_model": str,
+                "request": dict, "log": list, "turn": int, "deadline_ms": (int, float)}
+
+
+def _check_types(body: dict) -> None:
+    for name, want in _FIELD_TYPES.items():
+        v = body.get(name)
+        if v is not None and (not isinstance(v, want) or isinstance(v, bool)):
+            raise BadRequest(f"field {name!r} has the wrong type")
+
+
 def decide(body: dict) -> dict:
+    _check_types(body)
     request = body.get("request") or {}
     log = [str(x) for x in body.get("log") or []]
     seat, model_id = str(body.get("seat", "")), str(body.get("model", ""))
@@ -191,6 +207,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "bad json"})
         try:
             reply = route(body)
+        except BadRequest:
+            return self._send(400, {"error": "bad field type"})
         except Exception as e:  # malformed request shape: the mod falls back on its side
             sys.stderr.write(f"{self.path} failed: {type(e).__name__}\n")
             return self._send(500, {"error": "internal"})
