@@ -12,6 +12,7 @@ Keys only ever come from each model's api_key_env; nothing secret is logged.
 import hashlib
 import hmac
 import json
+import math
 import os
 import random
 import re
@@ -134,6 +135,13 @@ def _check_types(body: dict) -> None:
         v = body.get(name)
         if v is not None and (not isinstance(v, want) or isinstance(v, bool)):
             raise BadRequest(f"field {name!r} has the wrong type")
+    d = body.get("deadline_ms")
+    try:
+        ok = d is None or (math.isfinite(d) and d > 0)
+    except OverflowError:  # an int too big for a float
+        ok = False
+    if not ok:
+        raise BadRequest("field 'deadline_ms' must be a finite number above 0")
 
 
 def decide(body: dict) -> dict:
