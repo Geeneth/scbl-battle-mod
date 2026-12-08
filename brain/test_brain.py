@@ -204,6 +204,16 @@ def test_bad_json_is_400():
         assert e.code == 400
 
 
+def test_wrong_field_types_are_400():
+    for field, bad in [("request", "x"), ("request", [1]), ("log", "x"), ("match_id", 123), ("model", 5),
+                       ("seat", ["p1"]), ("turn", "3"), ("deadline_ms", "5"), ("deadline_ms", True)]:
+        status, _ = decide(**{"model": "random", "match_id": "types", field: bad})
+        assert status == 400, (field, bad, status)
+    assert call("/decide", {"match_id": 123})[0] == 400
+    assert decide(model="random", match_id="types")[0] == 200  # well-typed bodies still work
+    assert call("/decide", {"match_id": "types"})[0] == 200  # a missing request is a wait: no choice
+
+
 def _raw_post(content_length, token="test"):
     """Raw POST /decide that keeps the socket open, like the playtest repro; returns the status line."""
     import socket
