@@ -10,16 +10,18 @@ Run: SCBL_BRIDGE_SECRET=... python3 brain.py   (BRAIN_HOST / BRAIN_PORT override
 Keys only ever come from each model's api_key_env; nothing secret is logged.
 """
 import hashlib
+import http.client
 import hmac
 import json
 import math
 import os
 import random
 import re
+import socket
 import sys
 import threading
 import time
-import urllib.request
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -39,17 +41,12 @@ def _secret() -> str:
     return os.environ.get("SCBL_BRIDGE_SECRET", "")
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Refuse every redirect, so a model's key only ever goes to its configured base_url."""
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None  # urllib then raises HTTPError for the 3xx: a model error, so decide() falls back
-
-
-_opener = urllib.request.build_opener(_NoRedirect)
-
-
 def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
-    """POST to an OpenAI-compatible /chat/completions and return the reply text."""
+    """POST to an OpenAI-compatible /chat/completions and return the reply text.
+
+    timeout_s is a hard cap on the whole call (connect, send, read): the reply is read in chunks, the
+    monotonic clock is checked before each read, and a watchdog closes the connection at the deadline.
+    """
     _usage.value = None
     headers = {"Content-Type": "application/json"}
     if cfg.get("api_key_env"):
@@ -58,10 +55,51 @@ def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
             raise RuntimeError(f"{cfg['api_key_env']} is not set")
         headers["Authorization"] = f"Bearer {key}"
     body = json.dumps({"model": cfg["model"], "messages": messages}).encode()
-    req = urllib.request.Request(cfg["base_url"].rstrip("/") + "/chat/completions", data=body,
-                                 headers=headers, method="POST")
-    with _opener.open(req, timeout=timeout_s) as r:
-        data = json.loads(r.read())
+    url = urllib.parse.urlsplit(cfg["base_url"].rstrip("/") + "/chat/completions")
+    if url.scheme not in ("http", "https") or not url.hostname:
+        raise ValueError("bad base_url")
+    deadline = time.monotonic() + timeout_s
+    cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = cls(url.hostname, url.port, timeout=max(timeout_s, 0.001))
+    expired = threading.Event()
+
+    def cut():  # at the deadline: stop the provider sending and wake any blocked socket call
+        expired.set()
+        sock = conn.sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        conn.close()
+
+    watchdog = threading.Timer(max(timeout_s, 0.001), cut)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        conn.request("POST", url.path + (f"?{url.query}" if url.query else ""), body=body, headers=headers)
+        resp = conn.getresponse()
+        if resp.status != 200:  # redirects are not followed (they would carry the key elsewhere)
+            raise RuntimeError(f"HTTP {resp.status}")
+        chunks = []
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("deadline")
+            if conn.sock is not None:
+                conn.sock.settimeout(remaining)
+            chunk = resp.read1(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        data = json.loads(b"".join(chunks))
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        if expired.is_set() or isinstance(e, TimeoutError):
+            raise TimeoutError("deadline") from None
+        raise
+    finally:
+        watchdog.cancel()
+        conn.close()
     _usage.value = data.get("usage")
     return data["choices"][0]["message"]["content"]
 
@@ -190,7 +228,7 @@ def decide(body: dict) -> dict:
                          + '. Reply with only JSON: {"choice": "<one option>", "reasoning": "..."}'}]
                     record["messages"] = messages
         except Exception as e:  # any model failure falls back; type only, so no secret can leak
-            error = type(e).__name__
+            error = "deadline" if isinstance(e, TimeoutError) else type(e).__name__
             choice = None
     if choice is None:
         choice, record["fallback"] = random.choice(legal), True
