@@ -2,6 +2,7 @@ package scbl.bridge;
 
 import com.cobblemon.mod.common.api.npc.NPCClasses;
 import com.cobblemon.mod.common.battles.ShowdownActionRequest;
+import com.cobblemon.mod.common.battles.ShowdownActionResponse;
 import com.cobblemon.mod.common.battles.ai.RandomBattleAI;
 import com.cobblemon.mod.common.battles.pokemon.BattlePokemon;
 import com.cobblemon.mod.common.entity.npc.NPCBattleActor;
@@ -25,6 +26,10 @@ public class Seat extends NPCBattleActor {
     public long appliedTick = -1;
     /** The choice text last applied for lastAsked (for the stall log line); null if none. */
     public String lastChoice;
+    /** What was last handed to setActionResponses for lastAsked, kept so it can be applied again if Cobblemon wipes it. */
+    public List<ShowdownActionResponse> lastResponses;
+    /** Stall fallbacks sent for lastAsked that did not get it accepted; reset on every new request. */
+    public int stallFallbacks;
 
     private Seat(NPCEntity npc, List<BattlePokemon> team, String modelId, String displayName) {
         super(npc, team, 5, new RandomBattleAI());

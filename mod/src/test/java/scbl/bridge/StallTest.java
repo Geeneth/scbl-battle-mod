@@ -30,4 +30,29 @@ class StallTest {
     void unansweredSeatNeverStalls() {
         assertFalse(Stall.stalled(100000, -1, 5));
     }
+
+    /** MOD-41: the third rejected fallback is allowed, the next stall for the same request ends the match. */
+    @Test
+    void capEndsMatchAfterThreeFallbacks() {
+        assertFalse(Stall.exhausted(0));
+        assertFalse(Stall.exhausted(Stall.MAX_FALLBACKS - 1));
+        assertTrue(Stall.exhausted(Stall.MAX_FALLBACKS));
+        assertEquals(3, Stall.MAX_FALLBACKS);
+    }
+
+    @Test
+    void noNewRequestForFiveMinutesIsStuck() {
+        assertFalse(Stall.stuck(Stall.STUCK_TICKS, 0));
+        assertTrue(Stall.stuck(Stall.STUCK_TICKS + 1, 0));
+        assertFalse(Stall.stuck(Stall.STUCK_TICKS + 1, 100));
+    }
+
+    /** MOD-41: the fast seat answered, then Cobblemon's turn() set mustChoose again and cleared the answer. */
+    @Test
+    void answerClearedByCobblemonIsDetected() {
+        assertTrue(Stall.answerWiped(true, true, false));
+        assertFalse(Stall.answerWiped(true, false, false)); // answer still pending, as normal
+        assertFalse(Stall.answerWiped(false, true, false)); // not answered yet: the brain is still thinking
+        assertFalse(Stall.answerWiped(true, true, true));   // a wait request is never answered
+    }
 }
