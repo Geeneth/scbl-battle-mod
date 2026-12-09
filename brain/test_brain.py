@@ -401,6 +401,20 @@ def test_redirect_never_forwards_key():
     assert status == 200 and body["choice"] in LEGAL and body["fallback"] is True, body
 
 
+def test_malformed_nested_request_is_400():
+    bad = [{"active": "x"}, {"active": [5]}, {"active": [{"moves": "x"}], "side": SIDE},
+           {"active": [{"moves": [5]}], "side": SIDE}, {"side": "x"}, {"side": {"pokemon": ["x"]}},
+           {"side": {"pokemon": None}},
+           {"active": [{"moves": [dict(MOVES[0], pp="3")]}], "side": SIDE},
+           {"active": [{"moves": [dict(MOVES[0], pp=None)]}], "side": SIDE},
+           {"active": [{"moves": [dict(MOVES[0], pp=True)]}], "side": SIDE}]
+    for req in bad:
+        status, _ = decide(model="random", request=req)
+        assert status == 400, (req, status)
+    status, body = decide(model="random")  # a valid request is unchanged
+    assert status == 200 and body["choice"] in LEGAL, (status, body)
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):

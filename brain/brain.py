@@ -183,11 +183,32 @@ _FIELD_TYPES = {"match_id": str, "model": str, "seat": str, "opponent_model": st
                 "request": dict, "log": list, "turn": int, "deadline_ms": (int, float)}
 
 
+def _check_request(request: dict) -> None:
+    """The nested shape legal_options reads, so a hand-built request gets 400 rather than a 500."""
+    def dicts(v, what, none_ok=False):
+        if v is None and none_ok:
+            return []
+        if not isinstance(v, list) or not all(isinstance(x, dict) for x in v):
+            raise BadRequest(f"{what} must be a list of objects")
+        return v
+    for a in dicts(request.get("active"), "request.active", none_ok=True):
+        for m in dicts(a.get("moves", []), "request.active[].moves"):
+            if "pp" in m and (not isinstance(m["pp"], int) or isinstance(m["pp"], bool)):
+                raise BadRequest("move pp must be an integer")
+    if "side" in request:
+        side = request["side"]
+        if not isinstance(side, dict):
+            raise BadRequest("request.side must be an object")
+        dicts(side.get("pokemon", []), "request.side.pokemon")
+
+
 def _check_types(body: dict) -> None:
     for name, want in _FIELD_TYPES.items():
         v = body.get(name)
         if v is not None and (not isinstance(v, want) or isinstance(v, bool)):
             raise BadRequest(f"field {name!r} has the wrong type")
+    if isinstance(body.get("request"), dict):
+        _check_request(body["request"])
     d = body.get("deadline_ms")
     try:
         ok = d is None or (math.isfinite(d) and d > 0)
