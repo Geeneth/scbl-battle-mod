@@ -52,6 +52,8 @@ public final class Match {
     PokemonBattle battle;
     long tick;
     long endAtTick = -1;
+    /** Last tick at which any seat was given a new request. */
+    long lastProgressTick;
     boolean finished;
     /** Non-op challenger whose active-challenge slot this match holds; freed in cleanup. */
     String challenger;
@@ -151,6 +153,9 @@ public final class Match {
                 finish(w, "ended");
             } else if (tick > MAX_TICKS) {
                 abort("timeout");
+            } else if (human == null && Stall.stuck(tick, lastProgressTick)) {
+                ScblBridge.LOG.warn("[scbl] {} no new request for 5 min, ending", id);
+                abort("stalled");
             } else {
                 for (Seat seat : seats) if (seat != null) driveSeat(seat);
             }
@@ -164,9 +169,23 @@ public final class Match {
     }
 
     private void driveSeat(Seat seat) {
+        if (finished) return; // the other seat's turn in this tick may have just aborted the match
         ShowdownActionRequest req = seat.getRequest();
         if (req == null) return;
         if (req == seat.lastAsked) {
+            if (Stall.answerWiped(seat.appliedTick >= 0, seat.getMustChoose(), req.getWait()) && seat.lastResponses != null) {
+                // MOD-41: Cobblemon's turn() ran after we answered and cleared the answer (it does that when its message
+                // pacing reaches |turn|, seconds after the request). Showdown never got it; give it the same answer again.
+                ScblBridge.LOG.info("[scbl] {} {} answer was cleared by Cobblemon, applying it again", id, seat.getShowdownId());
+                try {
+                    seat.appliedTick = tick;
+                    seat.setActionResponses(seat.lastResponses);
+                } catch (RuntimeException e) {
+                    ScblBridge.LOG.error("[scbl] re-apply failed for {}: {}", seat.getShowdownId(), e.toString());
+                    seat.lastResponses = null; // the stall fallback takes over
+                }
+                return;
+            }
             // Answered but the request never changed: Showdown rejected it (or the reply was lost). Don't wait forever.
             Seat opp = seats[0] == seat ? seats[1] : seats[0];
             ShowdownActionRequest oreq = opp == null ? null : opp.getRequest();
@@ -174,13 +193,22 @@ public final class Match {
             // Only when the other seat is not still thinking: that wait is its own deadline's business.
             long oppApplied = opp != null && oreq != null && !oreq.getWait() && oreq == opp.lastAsked ? opp.appliedTick : -1;
             if (oppDone && !req.getWait() && Stall.stalled(tick, seat.appliedTick, oppApplied)) {
+                logStallState(seat, req, opp, oreq);
+                if (Stall.exhausted(seat.stallFallbacks)) {
+                    ScblBridge.LOG.error("[scbl] {} {} rejected {} stall fallbacks in a row, ending the match",
+                            id, seat.getShowdownId(), seat.stallFallbacks);
+                    abort("stalled");
+                    return;
+                }
+                seat.stallFallbacks++;
                 ScblBridge.LOG.warn("[scbl] fallback {} request not accepted (rejected choice: {})",
                         seat.getShowdownId(), seat.lastChoice);
                 try {
                     seat.appliedTick = tick;
                     seat.lastChoice = "random (stall fallback)";
                     reportFallback(seat, "request not accepted");
-                    seat.setActionResponses(randomResponses(seat, req));
+                    seat.lastResponses = randomResponses(seat, req);
+                    seat.setActionResponses(seat.lastResponses);
                 } catch (RuntimeException e) {
                     ScblBridge.LOG.error("[scbl] stall fallback failed for {}: {}", seat.getShowdownId(), e.toString());
                 }
@@ -188,7 +216,10 @@ public final class Match {
             return;
         }
         seat.appliedTick = -1;
+        seat.stallFallbacks = 0;
+        seat.lastResponses = null;
         seat.lastAsked = req;
+        lastProgressTick = tick;
         if (req.getWait()) return;
         seat.setMustChoose(true); // makes Cobblemon wait for this seat before sending choices
         Seat other = seats[0] == seat ? seats[1] : seats[0];
@@ -221,6 +252,18 @@ public final class Match {
         // The HTTP call is async; the reply is applied on the server thread, never inside choose().
         seat.inFlight = brain.decide(body);
         seat.inFlight.whenComplete((reply, err) -> server.execute(() -> applyReply(seat, req, reply, err)));
+    }
+
+    /** One line with the state of both seats, logged each time a stall fallback is about to fire (MOD-41). */
+    private void logStallState(Seat seat, ShowdownActionRequest req, Seat opp, ShowdownActionRequest oreq) {
+        ScblBridge.LOG.warn("[scbl] stall state {} turn={} tick={} ended={} fallbacksSent={} {} {}", id, turn(), tick,
+                battle.getEnded(), seat.stallFallbacks, seatState(seat, req), opp == null ? "opp=none" : seatState(opp, oreq));
+    }
+
+    private String seatState(Seat s, ShowdownActionRequest r) {
+        return s.getShowdownId() + "{request=" + (r != null) + " wait=" + (r != null && r.getWait())
+                + " isLastAsked=" + (r != null && r == s.lastAsked) + " appliedTick=" + s.appliedTick
+                + " mustChoose=" + s.getMustChoose() + " lastChoice=" + s.lastChoice + "}";
     }
 
     private void applyReply(Seat seat, ShowdownActionRequest asked, JsonObject reply, Throwable err) {
@@ -264,6 +307,7 @@ public final class Match {
             }
         }
         seat.appliedTick = tick;
+        seat.lastResponses = responses;
         seat.setActionResponses(responses);
     }
 
