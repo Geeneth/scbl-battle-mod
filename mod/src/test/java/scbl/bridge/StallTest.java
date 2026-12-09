@@ -41,10 +41,19 @@ class StallTest {
     }
 
     @Test
-    void noNewRequestForFiveMinutesIsStuck() {
-        assertFalse(Stall.stuck(Stall.STUCK_TICKS, 0));
-        assertTrue(Stall.stuck(Stall.STUCK_TICKS + 1, 0));
-        assertFalse(Stall.stuck(Stall.STUCK_TICKS + 1, 100));
+    void stuckThresholdFollowsTheDeadline() {
+        assertEquals(20 * 315, Stall.stuckTicks(180000)); // 180 + 15 + 120 s
+        assertEquals(20 * 225, Stall.stuckTicks(90000));
+        assertFalse(Stall.stuck(20 * 315, 0, 180000));
+        assertTrue(Stall.stuck(20 * 315 + 1, 0, 180000));
+        assertTrue(Stall.stuck(20 * 315 + 1, 0, 90000));
+        assertFalse(Stall.stuck(20 * 315 + 1, 100, 180000));
+    }
+
+    @Test
+    void matchLimitIs60MinutesForModelsAnd30WithAPlayer() {
+        assertEquals(20 * 60 * 60, Stall.maxTicks(false));
+        assertEquals(20 * 60 * 30, Stall.maxTicks(true));
     }
 
     /** MOD-41: the fast seat answered, then Cobblemon's turn() set mustChoose again and cleared the answer. */

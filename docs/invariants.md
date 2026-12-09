@@ -12,7 +12,7 @@ Each is pinned by tests in `tests/locked/`; the ticket that adds the code adds i
 3. **The server thread never waits on the brain or a model.** HTTP calls are async; replies are applied on the server thread only if the request they answer is still current. Nothing answers inside `choose()` or `onChoiceRequested()`.
    Pinned by: code review plus the smoke match (MOD-14).
 
-4. **Every match ends.** If the brain is slow, down or wrong, the mod moves on its own within 105 s (model deadline 90 s + 15 s). The arena chunk stays force-loaded for the whole match. NPCs despawn 10 s after the end.
+4. **Every match ends.** If the brain is slow, down or wrong, the mod moves on its own within the model deadline plus 15 s. The arena chunk stays force-loaded for the whole match. NPCs despawn 10 s after the end.
    Pinned by: the brain-killed failure drill in the smoke match (MOD-14).
 
 5. **Secrets only from env vars.** `SCBL_BRIDGE_SECRET` and each model's `api_key_env`. Never in code, config, logs, prompts or Notion. The brain refuses to start without `SCBL_BRIDGE_SECRET` and answers 401 to any call without the bearer.

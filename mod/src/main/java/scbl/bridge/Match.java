@@ -36,7 +36,6 @@ import java.util.concurrent.ExecutionException;
 /** One model-vs-model match: arena chunk, two seats, the per-tick seat loop, and end/cleanup. */
 public final class Match {
     static final int DESPAWN_TICKS = 200; // 10 s after the end
-        static final int MAX_TICKS = 20 * 60 * 30; // safety net: a match never runs past 30 minutes
     private static final RandomBattleAI RANDOM = new RandomBattleAI();
 
     public final String id;
@@ -151,10 +150,10 @@ public final class Match {
             if (battle.getEnded()) {
                 BattleActor w = battle.getWinners().isEmpty() ? null : battle.getWinners().get(0);
                 finish(w, "ended");
-            } else if (tick > MAX_TICKS) {
+            } else if (tick > Stall.maxTicks(human != null)) {
                 abort("timeout");
-            } else if (human == null && Stall.stuck(tick, lastProgressTick)) {
-                ScblBridge.LOG.warn("[scbl] {} no new request for 5 min, ending", id);
+            } else if (human == null && Stall.stuck(tick, lastProgressTick, deadlineMs)) {
+                ScblBridge.LOG.warn("[scbl] {} no new request for {} s, ending", id, Stall.stuckTicks(deadlineMs) / 20);
                 abort("stalled");
             } else {
                 for (Seat seat : seats) if (seat != null) driveSeat(seat);

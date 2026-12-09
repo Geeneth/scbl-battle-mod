@@ -5,7 +5,10 @@ final class Stall {
     static final int TICKS = 20 * 15; // an answered request that never changes is redone at random after 15 s
 
     static final int MAX_FALLBACKS = 3; // a request that rejects this many stall fallbacks in a row ends the match
-    static final int STUCK_TICKS = 20 * 60 * 5; // no seat got a new request for 5 minutes: the match is frozen
+    /** Extra wait, beyond the model deadline plus the mod's margin, before a match with no new request counts as frozen. */
+    static final int STUCK_GRACE_MS = 120_000;
+    static final int MAX_TICKS_MODELS = 20 * 60 * 60; // a model-vs-model match may run 60 minutes
+    static final int MAX_TICKS_PLAYER = 20 * 60 * 30; // a match with a player, 30 minutes
 
     private Stall() {}
 
@@ -23,9 +26,19 @@ final class Stall {
         return fallbacksSent >= MAX_FALLBACKS;
     }
 
+    /** Ticks without a new request after which the match is frozen: deadline + the mod's margin + 120 s. */
+    static long stuckTicks(int deadlineMs) {
+        return ((long) deadlineMs + BrainClient.MARGIN.toMillis() + STUCK_GRACE_MS) / 50;
+    }
+
     /** True when no seat has been given a new request for too long (model-vs-model matches only). */
-    static boolean stuck(long tick, long lastProgressTick) {
-        return tick - lastProgressTick > STUCK_TICKS;
+    static boolean stuck(long tick, long lastProgressTick, int deadlineMs) {
+        return tick - lastProgressTick > stuckTicks(deadlineMs);
+    }
+
+    /** The hard cap on a match's length in ticks: 60 minutes between two models, 30 with a player. */
+    static int maxTicks(boolean hasHuman) {
+        return hasHuman ? MAX_TICKS_PLAYER : MAX_TICKS_MODELS;
     }
 
     /**

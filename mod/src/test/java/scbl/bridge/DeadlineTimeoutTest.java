@@ -13,17 +13,18 @@ import org.junit.jupiter.api.Test;
 class DeadlineTimeoutTest {
     @Test
     void timeoutFollowsDeadline() {
+        assertEquals(Duration.ofSeconds(195), BrainClient.timeoutFor(180000));
         assertEquals(Duration.ofSeconds(105), BrainClient.timeoutFor(90000));
         assertEquals(Duration.ofSeconds(60), BrainClient.timeoutFor(45000));
         assertEquals(Duration.ofSeconds(125), BrainClient.timeoutFor(110000));
     }
 
     @Test
-    void defaultIs90SecondsAndConfigUsesIt() {
-        assertEquals(90000, BrainClient.DEFAULT_DEADLINE_MS);
+    void defaultIs180SecondsAndConfigUsesIt() {
+        assertEquals(180000, BrainClient.DEFAULT_DEADLINE_MS);
         ScblBridge.Config c = new ScblBridge.Config();
-        assertEquals(90000, c.deadlineMs);
-        assertEquals(Duration.ofSeconds(105), c.brainTimeout());
+        assertEquals(180000, c.deadlineMs);
+        assertEquals(Duration.ofSeconds(195), c.brainTimeout());
         c.deadlineMs = 120000;
         assertEquals(Duration.ofSeconds(135), c.brainTimeout());
         c.brainTimeoutMs = 3000;
