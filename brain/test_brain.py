@@ -407,7 +407,10 @@ def test_malformed_nested_request_is_400():
            {"side": {"pokemon": None}},
            {"active": [{"moves": [dict(MOVES[0], pp="3")]}], "side": SIDE},
            {"active": [{"moves": [dict(MOVES[0], pp=None)]}], "side": SIDE},
-           {"active": [{"moves": [dict(MOVES[0], pp=True)]}], "side": SIDE}]
+           {"active": [{"moves": [dict(MOVES[0], pp=True)]}], "side": SIDE},
+           {"forceSwitch": 5, "side": SIDE}, {"forceSwitch": "x", "side": SIDE},
+           {"side": {"pokemon": [{"details": 5}]}}, {"side": {"pokemon": [{"ident": 5}]}},
+           {"side": {"pokemon": [{"details": "Pikachu, L50", "condition": 5}]}}]
     for req in bad:
         status, _ = decide(model="random", request=req)
         assert status == 400, (req, status)

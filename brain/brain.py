@@ -199,7 +199,12 @@ def _check_request(request: dict) -> None:
         side = request["side"]
         if not isinstance(side, dict):
             raise BadRequest("request.side must be an object")
-        dicts(side.get("pokemon", []), "request.side.pokemon")
+        for mon in dicts(side.get("pokemon", []), "request.side.pokemon"):
+            for key in ("details", "ident", "condition"):  # printed or split by _switch_label
+                if key in mon and not isinstance(mon[key], str):
+                    raise BadRequest(f"request.side.pokemon[].{key} must be a string")
+    if request.get("forceSwitch") is not None and not isinstance(request["forceSwitch"], list):
+        raise BadRequest("request.forceSwitch must be a list")
 
 
 def _check_types(body: dict) -> None:
