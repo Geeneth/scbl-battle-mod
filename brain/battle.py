@@ -133,6 +133,33 @@ def opponent_view(log: list[str], seat: str) -> dict[str, dict]:
     return view
 
 
+_PUBLIC_COMMANDS = {
+    "switch", "drag", "move", "turn", "faint", "win", "tie", "player", "teamsize", "gen",
+    "start", "upkeep", "detailschange", "replace", "cant", "swap", "rule", "tier",
+}
+
+
+def public_log(log: list[str], seat: str) -> list[str]:
+    """Defense in depth (the mod already filters): keep only public protocol lines, like Choices.publicLog.
+
+    Drops |split| lines and the exact-HP line after each, |poke|, |request|, |t:| and anything not on the allowlist.
+    """
+    out: list[str] = []
+    skip_next = False
+    for line in log:
+        if skip_next:
+            skip_next = False
+            continue
+        if not line.startswith("|"):
+            continue
+        cmd = line.split("|", 2)[1]
+        if cmd == "split":
+            skip_next = True
+        elif cmd.startswith("-") or cmd in _PUBLIC_COMMANDS or (cmd == "pp_update" and line.startswith(f"|pp_update|{seat}:")):
+            out.append(line)
+    return out
+
+
 SYSTEM_PROMPT = (
     "You are playing a Pokémon Gen 9 singles battle (one active Pokémon per side, no Tera, Mega, "
     "Dynamax or Z-moves). Each turn you get your team, what is known about the opponent, the recent "
@@ -169,6 +196,7 @@ def _opponent_lines(view: dict[str, dict]) -> list[str]:
 
 def build_messages(req: dict, log: list[str], seat: str, options: list[tuple[str, str]]) -> list[dict]:
     """OpenAI-style chat messages (system + user) for one decision."""
+    log = public_log(log, seat)
     user = "\n".join([
         "Your team:", *_own_team(req), "",
         "Opponent (revealed so far):", *_opponent_lines(opponent_view(log, seat)), "",
