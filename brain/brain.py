@@ -41,6 +41,21 @@ def _secret() -> str:
     return os.environ.get("SCBL_BRIDGE_SECRET", "")
 
 
+RESERVED_PARAMS = ("model", "messages", "stream")
+
+
+def check_params(models: dict) -> None:
+    """Refuse (SystemExit) a models.json whose params is not an object or tries to replace a reserved key."""
+    for key, cfg in models.items():
+        if "params" not in cfg:
+            continue
+        if not isinstance(cfg["params"], dict):
+            sys.exit(f"models.json: params of model {key!r} must be a JSON object; refusing to start")
+        bad = [k for k in RESERVED_PARAMS if k in cfg["params"]]
+        if bad:
+            sys.exit(f"models.json: params of model {key!r} must not set {', '.join(bad)}; refusing to start")
+
+
 def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
     """POST to an OpenAI-compatible /chat/completions and return the reply text.
 
@@ -54,7 +69,7 @@ def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
         if not key:
             raise RuntimeError(f"{cfg['api_key_env']} is not set")
         headers["Authorization"] = f"Bearer {key}"
-    body = json.dumps({"model": cfg["model"], "messages": messages}).encode()
+    body = json.dumps({**(cfg.get("params") or {}), "model": cfg["model"], "messages": messages}).encode()
     url = urllib.parse.urlsplit(cfg["base_url"].rstrip("/") + "/chat/completions")
     if url.scheme not in ("http", "https") or not url.hostname:
         raise ValueError("bad base_url")
@@ -191,7 +206,7 @@ def decide(body: dict) -> dict:
     legal = [c for c, _ in options]
     record = {"seat": seat, "model": model_id, "turn": body.get("turn"), "options": options,
               "prompt_sha": None, "messages": None, "raw": None, "choice": None, "reasoning": "", "latency_ms": 0,
-              "usage": None, "retried": False, "fallback": False}
+              "usage": None, "retried": False, "fallback": False, "params": (MODELS.get(model_id) or {}).get("params")}
     start = time.monotonic()
     if not legal:  # wait request: nothing to choose
         append_log(body.get("match_id"), record)
@@ -330,6 +345,7 @@ def resolve_host() -> str:
 def main() -> None:
     if not _secret():
         sys.exit("SCBL_BRIDGE_SECRET is not set; refusing to start")
+    check_params(MODELS)
     host = resolve_host()
     port = int(os.environ.get("BRAIN_PORT", "8765"))
     server = make_server(host, port)

@@ -15,5 +15,11 @@
           "model": "z-ai/glm-5.3", "api_key_env": "OPENROUTER_API_KEY"},
   "deepseek-flash": {"name": "DeepSeek V4.1 Flash", "base_url": "https://openrouter.ai/api/v1",
                      "model": "deepseek/deepseek-v4.1-flash", "api_key_env": "OPENROUTER_API_KEY"},
+  "deepseek-flash-nothink": {"name": "DeepSeek V4.1 Flash (thinking off)", "base_url": "https://openrouter.ai/api/v1",
+                             "model": "deepseek/deepseek-v4.1-flash", "api_key_env": "OPENROUTER_API_KEY",
+                             "params": {"reasoning": {"enabled": false}}},
+  "deepseek-flash-low": {"name": "DeepSeek V4.1 Flash (effort low)", "base_url": "https://openrouter.ai/api/v1",
+                         "model": "deepseek/deepseek-v4.1-flash", "api_key_env": "OPENROUTER_API_KEY",
+                         "params": {"reasoning": {"effort": "low"}}},
   "random": {"name": "Random", "random": true}
 }

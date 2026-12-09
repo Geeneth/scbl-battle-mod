@@ -270,7 +270,8 @@ def test_models_ship_scbl10_fighters():
         "deepseek-flash": "deepseek/deepseek-v4.1-flash",
     }
     shipped = json.loads((Path(brain.__file__).parent / "models.json").read_text())
-    assert set(shipped) == set(slugs) | {"random"}
+    extra = {"deepseek-flash-nothink", "deepseek-flash-low"}  # MOD-42: same model, with params
+    assert set(shipped) == set(slugs) | extra | {"random"}
     assert shipped["random"] == {"name": "Random", "random": True}
     for mid, slug in slugs.items():
         cfg = shipped[mid]
@@ -278,6 +279,78 @@ def test_models_ship_scbl10_fighters():
         assert cfg["base_url"] == "https://openrouter.ai/api/v1", mid
         assert cfg["api_key_env"] == "OPENROUTER_API_KEY", mid
         assert cfg["name"], mid
+
+
+def _stub_provider(cfg_extra):
+    """A local OpenAI-style endpoint that records each request body; returns (server, bodies, cfg)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    bodies = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            out = json.dumps({"choices": [{"message": {"content": "hi"}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    cfg = {"base_url": f"http://127.0.0.1:{srv.server_address[1]}/v1", "model": "stub", **cfg_extra}
+    return srv, bodies, cfg
+
+
+def test_params_merge_into_request_body():
+    msgs = [{"role": "user", "content": "x"}]
+    srv, bodies, cfg = _stub_provider({"params": {"reasoning": {"enabled": False}, "temperature": 0.2}})
+    srv2, bodies2, plain = _stub_provider({})
+    try:
+        brain.call_model(cfg, msgs, 5)
+        brain.call_model(plain, msgs, 5)
+    finally:
+        srv.shutdown()
+        srv2.shutdown()
+    assert bodies[0] == {"model": "stub", "messages": msgs, "reasoning": {"enabled": False}, "temperature": 0.2}
+    assert bodies2[0] == {"model": "stub", "messages": msgs}  # no params: exactly the old body
+
+
+def test_bad_params_refuse_to_start():
+    ok = {"a": {"model": "m"}, "b": {"model": "m", "params": {"x": 1}}}
+    brain.check_params(ok)
+    for reserved in ("model", "messages", "stream"):
+        try:
+            brain.check_params({"a": {"model": "m"}, "bad-key": {"model": "m", "params": {reserved: 1}}})
+            assert False, reserved
+        except SystemExit as e:
+            assert "bad-key" in str(e) and reserved in str(e), e
+    for bad in ([], "low", 3, None):
+        try:
+            brain.check_params({"odd-key": {"model": "m", "params": bad}})
+            assert False, bad
+        except SystemExit as e:
+            assert "odd-key" in str(e) and "object" in str(e), e
+    brain.check_params(brain.MODELS)  # the shipped file is valid
+
+
+def test_log_line_holds_params():
+    brain.MODELS["withp"] = {"name": "P", "model": "stub", "base_url": "http://127.0.0.1:9", "params": {"reasoning": {"effort": "low"}}}
+    try:
+        with Patch(lambda n: '{"choice": "move 1"}'):
+            decide(model="withp", match_id="params-log")
+            decide(model="deepseek-flash", match_id="params-log")
+    finally:
+        brain.MODELS.pop("withp", None)
+    a, b = read_log("params-log")
+    assert a["params"] == {"reasoning": {"effort": "low"}} and b["params"] is None
+
+
+def test_new_keys_not_player_models():
+    # The mod's allow-list (ChallengePolicy.DEFAULT_PLAYER_MODELS) is matched with List.contains: exact keys only.
+    src = (Path(brain.__file__).parent.parent / "mod/src/main/java/scbl/bridge/ChallengePolicy.java").read_text()
+    assert 'DEFAULT_PLAYER_MODELS = List.of("deepseek-flash");' in src and "playerModels.contains(model)" in src
 
 
 def test_redirect_never_forwards_key():
