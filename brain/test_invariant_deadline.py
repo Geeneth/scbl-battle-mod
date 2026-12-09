@@ -13,11 +13,10 @@ def test_invariant_4_matches_code():
     margin_s = int(re.search(r"MARGIN\s*=\s*Duration\.ofSeconds\((\d+)\)", java).group(1))
     assert deadline_ms == brain.DEFAULT_DEADLINE_MS, "mod and brain default deadlines differ"
     line = next(l for l in (ROOT / "docs/invariants.md").read_text().splitlines() if l.startswith("4."))
-    m = re.search(r"within (\d+) s \(model deadline (\d+) s \+ (\d+) s\)", line)
-    assert m, f"invariant 4 has no 'within N s (model deadline D s + M s)': {line}"
-    total, d, margin = map(int, m.groups())
-    assert (d, margin) == (deadline_ms // 1000, margin_s), f"invariant 4 says {d}+{margin}, code is {deadline_ms // 1000}+{margin_s}"
-    assert total == d + margin
+    m = re.search(r"within the model deadline plus (\d+) s", line)
+    assert m, f"invariant 4 has no 'within the model deadline plus M s': {line}"
+    assert int(m.group(1)) == margin_s, f"invariant 4 says {m.group(1)} s, code MARGIN is {margin_s} s"
+    assert not re.search(r"\b(90|105|180|195) ?s\b", line), f"invariant 4 must not hard-code the deadline: {line}"
 
 
 def test_smoke_config_uses_default_deadline():

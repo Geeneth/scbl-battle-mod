@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 /** Async HTTP client for the brain. Never blocks the caller; the bearer comes only from SCBL_BRIDGE_SECRET. */
 public final class BrainClient {
     /** Default model deadline; the brain's DEFAULT_DEADLINE_MS must equal it. */
-    public static final int DEFAULT_DEADLINE_MS = 90000;
+    public static final int DEFAULT_DEADLINE_MS = 180000;
     /** How long past the model deadline the mod waits for the brain's reply. */
     public static final Duration MARGIN = Duration.ofSeconds(15);
     public static final Duration TIMEOUT = timeoutFor(DEFAULT_DEADLINE_MS);
