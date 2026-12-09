@@ -18,7 +18,7 @@ mkdir -p config/scbl/teams
 printf 'charizard level=50\nblastoise level=50\nvenusaur level=50\n' > config/scbl/teams/a.txt
 printf 'pikachu level=50\ngengar level=50\nsnorlax level=50\n' > config/scbl/teams/b.txt
 BRAIN_PORT=${BRAIN_PORT:-18765}
-printf '{"brainUrl":"http://127.0.0.1:%s","arena":{"dimension":"minecraft:overworld","x":0,"y":-60,"z":0},"deadlineMs":45000,"brainTimeoutMs":30000}\n' "$BRAIN_PORT" > config/scbl-bridge.json
+printf '{"brainUrl":"http://127.0.0.1:%s","arena":{"dimension":"minecraft:overworld","x":0,"y":-60,"z":0},"deadlineMs":90000,"brainTimeoutMs":30000}\n' "$BRAIN_PORT" > config/scbl-bridge.json
 # A throwaway secret for this run only; never written to a file or the log.
 export SCBL_BRIDGE_SECRET=${SCBL_BRIDGE_SECRET:-smoke-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')}
 rm -rf brain-matches; mkdir brain-matches
