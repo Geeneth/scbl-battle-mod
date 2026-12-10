@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test;
 /** MOD-47: which move and species facts go to the brain. Cobblemon's registries need a running game, so a table stands in. */
 class FactsTest {
     private static final Map<String, Facts.MoveInfo> MOVES = Map.of(
-            "flamethrower", new Facts.MoveInfo("Fire", "special", 90),
-            "slash", new Facts.MoveInfo("Normal", "physical", 70),
+            "flamethrower", new Facts.MoveInfo("Fire", "special", 90, "Flamethrower"),
+            "slash", new Facts.MoveInfo("Normal", "physical", 70, "Slash"),
             "amnesia", new Facts.MoveInfo("Psychic", "status", 0),
             "shadowball", new Facts.MoveInfo("Ghost", "special", 80),
             "seismictoss", new Facts.MoveInfo("Fighting", "physical", 0));
@@ -46,6 +46,13 @@ class FactsTest {
         JsonObject st = f.getAsJsonObject("species_types");
         assertEquals("[\"Fire\",\"Flying\"]", st.get("Charizard").toString());
         assertEquals("[\"Normal\"]", st.get("Snorlax").toString());
+    }
+
+    @Test
+    void displayNameIsSentWhenKnownAndOmittedOtherwise() {
+        JsonObject md = build().getAsJsonObject("move_data");
+        assertEquals("Flamethrower", md.getAsJsonObject("flamethrower").get("name").getAsString());
+        assertFalse(md.getAsJsonObject("amnesia").has("name"));
     }
 
     @Test

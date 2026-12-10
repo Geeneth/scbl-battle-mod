@@ -17,8 +17,12 @@ import java.util.Set;
 public final class Facts {
     private Facts() {}
 
-    /** type as "Fire"; category "physical", "special" or "status"; power 0 when it has no fixed power. */
-    public record MoveInfo(String type, String category, double power) {}
+    /** type as "Fire"; name is the display name ("Fire Spin") or null; category "physical", "special" or "status"; power 0 when it has no fixed power. */
+    public record MoveInfo(String type, String category, double power, String name) {
+        public MoveInfo(String type, String category, double power) {
+            this(type, category, power, null);
+        }
+    }
 
     public interface Registry {
         /** The move with this id ("flamethrower"), or null if unknown. */
@@ -34,7 +38,7 @@ public final class Facts {
     }
 
     /**
-     * {"move_data": {id: {type, category, power}}, "species_types": {species: [types]}} for the own moves and
+     * {"move_data": {id: {type, category, power, name?}}, "species_types": {species: [types]}} for the own moves and
      * species plus every move and Pokémon in the (already public) log.
      */
     public static JsonObject build(Registry reg, Collection<String> ownMoveIds, Collection<String> ownSpecies,
@@ -59,6 +63,7 @@ public final class Facts {
             o.addProperty("type", m.type());
             o.addProperty("category", m.category());
             o.addProperty("power", m.power());
+            if (m.name() != null && !m.name().isBlank()) o.addProperty("name", m.name());
             moveData.add(id, o);
         }
         JsonObject speciesTypes = new JsonObject();

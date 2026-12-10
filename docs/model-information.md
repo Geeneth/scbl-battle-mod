@@ -18,6 +18,7 @@ This page is the information rule for tournaments. Every model gets the same pub
 
 ## How move facts are written
 
+- Moves are written with their display names (Fire Spin, Hammer Arm), never ids like `firespin`. A reply with the id or the display name is read as the same option.
 - Team line: `Flamethrower (Fire, special, 90)`.
 - Option line: `Flamethrower (Fire, special, 90 power, 12/15 PP)`.
 - Category is `physical`, `special` or `status`.
@@ -37,7 +38,7 @@ The type and move values come from Cobblemon's own registries, so they match the
 
 ## When the facts are missing
 
-An older mod does not send `move_data` or `species_types`. The brain then builds the same prompt as before, without types, categories or power. The brain also prints opponent facts only for what the public log revealed, even if the mod sent more.
+An older mod does not send `move_data`, `species_types` or move display names. The brain then builds the same prompt as before, without types, categories or power, and moves show as the mod wrote them (ids). The brain also prints opponent facts only for what the public log revealed, even if the mod sent more.
 
 ## Offline `stub` model
 

@@ -69,14 +69,18 @@ def _first_object(text: str) -> dict | None:
     return None
 
 
-def parse_choice(text: str, legal: list[str]) -> str | None:
-    """The legal choice named by the first JSON object in text, normalized; else None."""
+def parse_choice(text: str, legal: list[str], aliases: dict[str, str] | None = None) -> str | None:
+    """The legal choice named by the first JSON object in text, normalized; else None.
+
+    aliases maps other spellings of a legal option (a move id or display name) to that option."""
     if not isinstance(text, str):
         return None
     obj = _first_object(text)
     if obj is None or not isinstance(obj.get("choice"), str):
         return None
     choice = " ".join(obj["choice"].lower().split())
+    if choice not in legal and aliases:
+        choice = aliases.get(choice) or aliases.get(_to_id(choice)) or choice
     return choice if choice in legal else None
 
 
@@ -173,6 +177,36 @@ def _to_id(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(name).lower())
 
 
+def _display(move_data: dict | None, name: str) -> str:
+    """The mod's display name for a move ("Fire Spin"), or name itself when the mod sent none."""
+    d = (move_data or {}).get(_to_id(name))
+    n = d.get("name") if isinstance(d, dict) else None
+    return n if isinstance(n, str) and n.strip() else name
+
+
+def move_aliases(req: dict, options: list[tuple[str, str]], move_data: dict | None) -> dict[str, str]:
+    """Other spellings of each legal move option (id, display name, 'move <either>') -> 'move N'.
+
+    A spelling shared by two legal moves is dropped, so an alias never guesses between options."""
+    moves = ((req.get("active") or [{}])[0]).get("moves", [])
+    found: dict[str, set[str]] = {}
+    for choice, _ in options:
+        kind, _, n = choice.partition(" ")
+        if kind != "move" or not n.isdigit() or not 0 < int(n) <= len(moves):
+            continue
+        m = moves[int(n) - 1]
+        raw = m.get("id") or m.get("move", "")
+        for spelling in (raw, m.get("move"), _display(move_data, raw)):
+            if spelling:
+                found.setdefault(_to_id(spelling), set()).add(choice)
+    out = {}
+    for key, choices in found.items():
+        if len(choices) == 1 and key:
+            (c,) = choices
+            out[key] = out["move" + key] = c
+    return out
+
+
 def _facts(move_data: dict | None, name: str) -> tuple[str, str, object] | None:
     """(type, category, power) for a move, or None when the mod sent nothing usable for it."""
     d = (move_data or {}).get(_to_id(name))
@@ -191,10 +225,11 @@ def _power(category: str, power, tail: str) -> list[str]:
 
 
 def _move_text(move_data: dict | None, name: str) -> str:
+    shown = _display(move_data, name)
     f = _facts(move_data, name)
     if f is None:
-        return name
-    return f"{name} ({', '.join([f[0], f[1], *_power(f[1], f[2], '')])})"
+        return shown
+    return f"{shown} ({', '.join([f[0], f[1], *_power(f[1], f[2], '')])})"
 
 
 def _types_text(species_types: dict | None, species: str) -> str:
@@ -237,13 +272,15 @@ def _option_label(req: dict, choice: str, label: str, move_data: dict | None) ->
     if kind != "move" or not n.isdigit() or not 0 < int(n) <= len(moves):
         return label
     m = moves[int(n) - 1]
-    f = _facts(move_data, m.get("id") or m.get("move", ""))
+    raw = m.get("id") or m.get("move", "")
+    shown = _display(move_data, raw)
+    f = _facts(move_data, raw)
     if f is None:
-        return label
+        return label if shown == raw else label.replace(str(m.get("move") or raw), shown, 1)
     parts = [f[0], f[1], *_power(f[1], f[2], " power")]
     if "pp" in m and "maxpp" in m:
         parts.append(f"{m['pp']}/{m['maxpp']} PP")
-    return f"{m.get('move') or m.get('id', '?')} ({', '.join(parts)})"
+    return f"{shown if shown != raw else (m.get('move') or m.get('id', '?'))} ({', '.join(parts)})"
 
 
 def build_messages(req: dict, log: list[str], seat: str, options: list[tuple[str, str]],
