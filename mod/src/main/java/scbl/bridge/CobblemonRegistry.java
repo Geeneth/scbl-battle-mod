@@ -17,7 +17,8 @@ final class CobblemonRegistry implements Facts.Registry {
         MoveTemplate m = Moves.getByName(id);
         if (m == null) return null;
         return new Facts.MoveInfo(cap(m.getElementalType().getName()),
-                m.getDamageCategory().getName().toLowerCase(Locale.ROOT), m.getPower());
+                m.getDamageCategory().getName().toLowerCase(Locale.ROOT), m.getPower(),
+                m.getDisplayName().getString());
     }
 
     @Override

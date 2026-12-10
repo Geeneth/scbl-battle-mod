@@ -25,7 +25,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from battle import _first_object, build_messages, legal_options, parse_choice
+from battle import _first_object, build_messages, legal_options, move_aliases, parse_choice
 
 HERE = Path(__file__).resolve().parent
 MODELS: dict[str, dict] = json.loads((HERE / "models.json").read_text())
@@ -209,11 +209,13 @@ def _check_request(request: dict) -> None:
 
 
 def _check_facts(body: dict) -> None:
-    """MOD-47 optional fields: move_data {id: {type, category, power}} and species_types {species: [type, ...]}."""
+    """MOD-47 optional fields: move_data {id: {type, category, power, name?}} and species_types {species: [type, ...]}."""
     for key, d in (body.get("move_data") or {}).items():
         if not isinstance(d, dict) or not all(isinstance(d.get(k), str) for k in ("type", "category")) \
                 or isinstance(d.get("power"), bool) or not isinstance(d.get("power", 0), (int, float)):
             raise BadRequest(f"move_data[{key!r}] must have string type and category and a number power")
+        if "name" in d and not isinstance(d["name"], str):
+            raise BadRequest(f"move_data[{key!r}].name must be a string")
     for key, t in (body.get("species_types") or {}).items():
         if not isinstance(t, list) or not all(isinstance(x, str) for x in t):
             raise BadRequest(f"species_types[{key!r}] must be a list of strings")
@@ -274,7 +276,7 @@ def decide(body: dict) -> dict:
                 raw = call_model(cfg, messages, remaining)
                 record["raw"] = raw if attempt == 0 else [record["raw"], raw]
                 record["usage"] = getattr(_usage, "value", None)
-                choice = parse_choice(raw, legal)
+                choice = parse_choice(raw, legal, move_aliases(request, options, body.get("move_data")))
                 if choice:
                     record["reasoning"] = _reasoning(raw)
                     break
