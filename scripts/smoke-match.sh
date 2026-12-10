@@ -175,15 +175,23 @@ IDF=$(grep -o '\[scbl\] [^ ]* winner=' "$LOG" | sed -n 5p | cut -d' ' -f2)
 python3 -I - "brain-matches/$IDF.jsonl" <<'PY' || fail "stub match: facts did not reach the prompt"
 import json, re, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
-users = [r["messages"][-1]["content"] for r in rows if r.get("messages")]
-assert users, "no prompts logged"
-first = users[0]
-assert "Charizard (Fire/Flying)" in first and "Blastoise (Water)" in first, "own species types missing"
-assert re.search(r"moves: .*\((Fire|Water|Normal|Grass|Flying|Dragon|Ground|Psychic|Dark|Steel|Fighting|Rock|Ghost|Ice|Poison|Bug|Electric|Fairy), (physical|special|status)", first), "own move facts missing"
-assert re.search(r"- move \d: .*\([A-Z][a-z]+, (physical|special|status)", first), "legal option facts missing"
-joined = "\n".join(users)
-assert re.search(r"(Pikachu \(Electric\)|Gengar \(Ghost/Poison\)|Snorlax \(Normal\))", joined), "opponent types missing"
-assert re.search(r"moves seen: [^\n]*\([A-Z][a-z]+, (physical|special|status)", joined), "revealed opponent move facts missing"
+# The two seats log in no fixed order: judge each seat by its own prompts, picked by the row's seat field.
+TYPES = r"(Fire|Water|Normal|Grass|Flying|Dragon|Ground|Psychic|Dark|Steel|Fighting|Rock|Ghost|Ice|Poison|Bug|Electric|Fairy)"
+EXPECT = {  # seat: (own species types, revealed opponent types)
+    "p1": (["Charizard (Fire/Flying)", "Blastoise (Water)"], r"(Pikachu \(Electric\)|Gengar \(Ghost/Poison\)|Snorlax \(Normal\))"),
+    "p2": (["Pikachu (Electric)", "Gengar (Ghost/Poison)"], r"(Charizard \(Fire/Flying\)|Blastoise \(Water\)|Venusaur \(Grass/Poison\))"),
+}
+for seat, (own, opp) in EXPECT.items():
+    users = [r["messages"][-1]["content"] for r in rows if r.get("messages") and r.get("seat") == seat]
+    assert users, f"{seat}: no prompts logged"
+    first = users[0]
+    for sp in own:
+        assert sp in first, f"{seat}: own species types missing ({sp})"
+    assert re.search(r"moves: .*\(" + TYPES + r", (physical|special|status)", first), f"{seat}: own move facts missing"
+    assert re.search(r"- move \d: .*\([A-Z][a-z]+, (physical|special|status)", first), f"{seat}: legal option facts missing"
+    joined = "\n".join(users)
+    assert re.search(opp, joined), f"{seat}: opponent types missing"
+    assert re.search(r"moves seen: [^\n]*\([A-Z][a-z]+, (physical|special|status)", joined), f"{seat}: revealed opponent move facts missing"
 PY
 wait_log "$IDF cleaned up" 60
 echo "smoke: stub prompt facts ok ($IDF)"
