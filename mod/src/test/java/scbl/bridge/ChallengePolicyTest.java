@@ -11,8 +11,16 @@ class ChallengePolicyTest {
     }
 
     @Test
-    void nonOpMayUseDeepseekFlash() {
-        assertTrue(defaults().modelRefusal(false, "deepseek-flash").isEmpty());
+    void nonOpMayUseDeepseekFlashLowOnly() {
+        assertEquals(List.of("deepseek-flash-low"), ChallengePolicy.DEFAULT_PLAYER_MODELS);
+        assertTrue(defaults().modelRefusal(false, "deepseek-flash-low").isEmpty());
+        assertEquals(ChallengePolicy.MODEL_NOT_ALLOWED, defaults().modelRefusal(false, "deepseek-flash").orElseThrow());
+        assertTrue(defaults().modelRefusal(false, "random").isPresent());
+    }
+
+    @Test
+    void opMayUseDeepseekFlashToo() {
+        assertTrue(defaults().modelRefusal(true, "deepseek-flash").isEmpty());
     }
 
     /** The original bug: any player could pick any model, including paid ones. */
@@ -78,7 +86,7 @@ class ChallengePolicyTest {
     @Test
     void missingConfigSettingsUseDefaults() {
         var p = new ChallengePolicy(null, null);
-        assertTrue(p.modelRefusal(false, "deepseek-flash").isEmpty());
+        assertTrue(p.modelRefusal(false, "deepseek-flash-low").isEmpty());
         p.begin("a", 0);
         p.end("a");
         assertTrue(p.limitRefusal(false, "a", 299_999).isPresent());
