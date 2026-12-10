@@ -12,8 +12,9 @@ Do not forward its port. Do not use a tunnel. Allow only your home network (LAN)
 
 - Minecraft 1.21.1 with Fabric Loader.
 - Java 21, exactly. Cobblemon refuses to start on Java 22 or newer.
-  I could not reproduce the Java 22 error text here (only Java 21 was available), so this guide does not quote it.
-  If the server dies at start-up on a newer Java, switch to a Java 21 runtime.
+  On a newer Java the server stops at start-up with this error:
+  `Replace 'Java HotSpot(TM) 64-Bit Server VM' (java) 22 with version 21`
+  Cobblemon needs Java 21 exactly. The fix is to start the server with a Java 21 install.
   Check with `java -version`. It must say 21.
 - Python 3.12 or newer for the brain (the brain uses only the standard library). Or Docker.
 - Four jars for the server's `mods` folder:
@@ -107,6 +108,8 @@ Replace `HOST:PORT` with the brain's address, for example `192.0.2.10:8765`.
 A healthy brain answers `{"ok": true, "models": {...}}`.
 Without the header it answers 401.
 
+NOTE: Run this only in a shell you trust, and do not paste a real secret into a command. The example reads the secret from the `SCBL_BRIDGE_SECRET` environment variable so it stays out of your shell history.
+
 ## 4. The mod
 
 1. Copy the four jars into the server's `mods` folder.
@@ -199,7 +202,7 @@ Model ids are the keys in `brain/models.json`, for example `random`, `deepseek-f
 
 | Symptom | Fix |
 |---|---|
-| The server stops at start-up and you run Java 22 or newer | Use Java 21. Check `java -version`. |
+| The server stops at start-up and you run Java 22 or newer | The error says `Replace 'Java HotSpot(TM) 64-Bit Server VM' (java) 22 with version 21`. Start the server with a Java 21 install. Check `java -version`. |
 | `brain unreachable` in chat, or `fallback p1 ConnectException` in the server log. Moves become random. | The brain is down or `brainUrl` is wrong. Run the health check from the Minecraft machine. Check the host, the port and the firewall. In Docker, `BRAIN_HOST` must be `0.0.0.0` (the image sets it) and the port must be published. |
 | `brain unreachable` and a 401 from the health check | The two `SCBL_BRIDGE_SECRET` values differ. Set the same value on both and restart both. |
 | `brain unreachable` and the message `SCBL_BRIDGE_SECRET is not set` | The Minecraft server has no `SCBL_BRIDGE_SECRET`. Set it and restart the server. |
