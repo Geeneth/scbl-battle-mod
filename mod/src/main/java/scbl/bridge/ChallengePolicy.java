@@ -9,7 +9,7 @@ import java.util.Set;
 
 /** Pure rules (no Minecraft types) for who may start /scbl challenge, with which model, and how often. */
 public final class ChallengePolicy {
-    public static final List<String> DEFAULT_PLAYER_MODELS = List.of("deepseek-flash");
+    public static final List<String> DEFAULT_PLAYER_MODELS = List.of("deepseek-flash-low");
     public static final int DEFAULT_COOLDOWN_SECONDS = 300;
 
     // All refusal texts live here.

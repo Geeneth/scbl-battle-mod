@@ -350,7 +350,7 @@ def test_log_line_holds_params():
 def test_new_keys_not_player_models():
     # The mod's allow-list (ChallengePolicy.DEFAULT_PLAYER_MODELS) is matched with List.contains: exact keys only.
     src = (Path(brain.__file__).parent.parent / "mod/src/main/java/scbl/bridge/ChallengePolicy.java").read_text()
-    assert 'DEFAULT_PLAYER_MODELS = List.of("deepseek-flash");' in src and "playerModels.contains(model)" in src
+    assert 'DEFAULT_PLAYER_MODELS = List.of("deepseek-flash-low");' in src and "playerModels.contains(model)" in src
 
 
 def test_redirect_never_forwards_key():
