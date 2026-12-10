@@ -180,7 +180,8 @@ class BadRequest(ValueError):
 
 
 _FIELD_TYPES = {"match_id": str, "model": str, "seat": str, "opponent_model": str,
-                "request": dict, "log": list, "turn": int, "deadline_ms": (int, float)}
+                "request": dict, "log": list, "turn": int, "deadline_ms": (int, float),
+                "move_data": dict, "species_types": dict}
 
 
 def _check_request(request: dict) -> None:
@@ -207,6 +208,17 @@ def _check_request(request: dict) -> None:
         raise BadRequest("request.forceSwitch must be a list")
 
 
+def _check_facts(body: dict) -> None:
+    """MOD-47 optional fields: move_data {id: {type, category, power}} and species_types {species: [type, ...]}."""
+    for key, d in (body.get("move_data") or {}).items():
+        if not isinstance(d, dict) or not all(isinstance(d.get(k), str) for k in ("type", "category")) \
+                or isinstance(d.get("power"), bool) or not isinstance(d.get("power", 0), (int, float)):
+            raise BadRequest(f"move_data[{key!r}] must have string type and category and a number power")
+    for key, t in (body.get("species_types") or {}).items():
+        if not isinstance(t, list) or not all(isinstance(x, str) for x in t):
+            raise BadRequest(f"species_types[{key!r}] must be a list of strings")
+
+
 def _check_types(body: dict) -> None:
     for name, want in _FIELD_TYPES.items():
         v = body.get(name)
@@ -214,6 +226,7 @@ def _check_types(body: dict) -> None:
             raise BadRequest(f"field {name!r} has the wrong type")
     if isinstance(body.get("request"), dict):
         _check_request(body["request"])
+    _check_facts(body)
     d = body.get("deadline_ms")
     try:
         ok = d is None or (math.isfinite(d) and d > 0)
@@ -244,8 +257,12 @@ def decide(body: dict) -> dict:
         choice, record["reasoning"] = random.choice(legal), "random"
     elif cfg is None:
         error = f"unknown model {model_id!r}"
+    elif cfg.get("stub"):  # offline: builds and logs the full prompt, answers with the first legal option
+        record["messages"] = build_messages(request, log, seat, options, body.get("move_data"), body.get("species_types"))
+        record["prompt_sha"] = hashlib.sha256(json.dumps(record["messages"]).encode()).hexdigest()
+        choice, record["reasoning"] = legal[0], "stub"
     else:
-        messages = build_messages(request, log, seat, options)
+        messages = build_messages(request, log, seat, options, body.get("move_data"), body.get("species_types"))
         record["prompt_sha"] = hashlib.sha256(json.dumps(messages).encode()).hexdigest()
         record["messages"] = messages  # what the model saw; the retry turn is appended below
         deadline = start + float(body.get("deadline_ms") or DEFAULT_DEADLINE_MS) / 1000

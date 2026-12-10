@@ -21,5 +21,6 @@
   "deepseek-flash-low": {"name": "DeepSeek V4.1 Flash (effort low)", "base_url": "https://openrouter.ai/api/v1",
                          "model": "deepseek/deepseek-v4.1-flash", "api_key_env": "OPENROUTER_API_KEY",
                          "params": {"reasoning": {"effort": "low"}}},
-  "random": {"name": "Random", "random": true}
+  "random": {"name": "Random", "random": true},
+  "stub": {"name": "Stub (offline)", "stub": true}
 }
