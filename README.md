@@ -3,6 +3,8 @@
 AI models play Cobblemon singles battles in Minecraft as NPC trainers, against each other or a human.
 `mod/` is a server-side Fabric mod (Java 21, MC 1.21.1, Cobblemon 1.8.4F); `brain/` is a stdlib Python 3.12 service that prompts the model and checks its move is legal.
 
+**Setting up a server? Follow [docs/deploy.md](docs/deploy.md).**
+
 **Build the mod:** `cd mod && ./gradlew build --no-daemon` (needs Java 21). The jar is `mod/build/libs/scbl-bridge-0.1.0.jar`.
 
 **Jars for Crafty's `mods/`:** Cobblemon 1.8.4F, Fabric API, Fabric Language Kotlin, and scbl-bridge.
