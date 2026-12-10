@@ -271,7 +271,8 @@ def test_models_ship_scbl10_fighters():
     }
     shipped = json.loads((Path(brain.__file__).parent / "models.json").read_text())
     extra = {"deepseek-flash-nothink", "deepseek-flash-low"}  # MOD-42: same model, with params
-    assert set(shipped) == set(slugs) | extra | {"random"}
+    assert set(shipped) == set(slugs) | extra | {"random", "stub"}  # MOD-47: stub is offline
+    assert shipped["stub"] == {"name": "Stub (offline)", "stub": True}
     assert shipped["random"] == {"name": "Random", "random": True}
     for mid, slug in slugs.items():
         cfg = shipped[mid]

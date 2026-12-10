@@ -164,6 +164,32 @@ wait_log "$ID2 winner=" 600
 wait_log "$ID2 cleaned up" 60
 echo "smoke: failure drill ok ($ID2)"
 
+# ---- 4. MOD-47: the stub model builds the full prompt offline; the type facts must reach it (own and revealed) ----
+start_brain
+send "scbl match stub a stub b"
+n=0; until [ "$(grep -c 'winner=' "$LOG")" -ge 5 ]; do
+  kill -0 "$PID" 2>/dev/null || fail "server exited in the stub match"
+  sleep 1; n=$((n + 1)); [ "$n" -ge 600 ] && fail "stub match never ended"
+done
+IDF=$(grep -o '\[scbl\] [^ ]* winner=' "$LOG" | sed -n 5p | cut -d' ' -f2)
+python3 -I - "brain-matches/$IDF.jsonl" <<'PY' || fail "stub match: facts did not reach the prompt"
+import json, re, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+users = [r["messages"][-1]["content"] for r in rows if r.get("messages")]
+assert users, "no prompts logged"
+first = users[0]
+assert "Charizard (Fire/Flying)" in first and "Blastoise (Water)" in first, "own species types missing"
+assert re.search(r"moves: .*\((Fire|Water|Normal|Grass|Flying|Dragon|Ground|Psychic|Dark|Steel|Fighting|Rock|Ghost|Ice|Poison|Bug|Electric|Fairy), (physical|special|status)", first), "own move facts missing"
+assert re.search(r"- move \d: .*\([A-Z][a-z]+, (physical|special|status)", first), "legal option facts missing"
+joined = "\n".join(users)
+assert re.search(r"(Pikachu \(Electric\)|Gengar \(Ghost/Poison\)|Snorlax \(Normal\))", joined), "opponent types missing"
+assert re.search(r"moves seen: [^\n]*\([A-Z][a-z]+, (physical|special|status)", joined), "revealed opponent move facts missing"
+PY
+wait_log "$IDF cleaned up" 60
+echo "smoke: stub prompt facts ok ($IDF)"
+
+stop_brain
+
 send stop
 for _ in $(seq 60); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
-echo "SMOKE PASS: booted in ~${waited}s, random vs random ended with a winner, brain-killed match ended too"
+echo "SMOKE PASS: booted in ~${waited}s, random vs random ended with a winner, brain-killed match ended too, stub prompt carries type facts"

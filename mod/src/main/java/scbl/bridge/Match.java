@@ -244,6 +244,7 @@ public final class Match {
             body.add("request", JsonParser.parseString(
                     Choices.rewriteIds(BattleRegistry.INSTANCE.getGson().toJson(req), names)));
             body.add("log", log);
+            addFacts(body, log);
         } catch (RuntimeException e) {
             applyReply(seat, req, null, e); // could not even build the question: move on at once
             return;
@@ -251,6 +252,21 @@ public final class Match {
         // The HTTP call is async; the reply is applied on the server thread, never inside choose().
         seat.inFlight = brain.decide(body);
         seat.inFlight.whenComplete((reply, err) -> server.execute(() -> applyReply(seat, req, reply, err)));
+    }
+
+    /** MOD-47: type, category and power of the seat's own moves and of moves in the public log, and species types likewise. */
+    private static void addFacts(JsonObject body, JsonArray log) {
+        List<String> moveIds = new ArrayList<>(), species = new ArrayList<>(), lines = new ArrayList<>();
+        JsonArray team = body.getAsJsonObject("request").has("side")
+                ? body.getAsJsonObject("request").getAsJsonObject("side").getAsJsonArray("pokemon") : new JsonArray();
+        for (var e : team) {
+            JsonObject mon = e.getAsJsonObject();
+            if (mon.has("details")) species.add(mon.get("details").getAsString().split(",", 2)[0].trim());
+            if (mon.has("moves")) for (var m : mon.getAsJsonArray("moves")) moveIds.add(m.getAsString());
+        }
+        for (var l : log) lines.add(l.getAsString());
+        JsonObject facts = Facts.build(new CobblemonRegistry(), moveIds, species, lines);
+        facts.entrySet().forEach(en -> body.add(en.getKey(), en.getValue()));
     }
 
     /** One line with the state of both seats, logged each time a stall fallback is about to fire (MOD-41). */

@@ -169,10 +169,45 @@ SYSTEM_PROMPT = (
 )
 
 
-def _own_team(req: dict) -> list[str]:
+def _to_id(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def _facts(move_data: dict | None, name: str) -> tuple[str, str, object] | None:
+    """(type, category, power) for a move, or None when the mod sent nothing usable for it."""
+    d = (move_data or {}).get(_to_id(name))
+    if not isinstance(d, dict) or not d.get("type") or not d.get("category"):
+        return None
+    return str(d["type"]), str(d["category"]).lower(), d.get("power")
+
+
+def _power(category: str, power, tail: str) -> list[str]:
+    """['90'] / ['90 power'] for a damaging move, ['varies'] / ['power varies'] when it has no fixed power, [] for status."""
+    if category == "status":
+        return []
+    if isinstance(power, (int, float)) and not isinstance(power, bool) and power > 0:
+        return [f"{power:g}{tail}"]
+    return ["varies" if not tail else "power varies"]
+
+
+def _move_text(move_data: dict | None, name: str) -> str:
+    f = _facts(move_data, name)
+    if f is None:
+        return name
+    return f"{name} ({', '.join([f[0], f[1], *_power(f[1], f[2], '')])})"
+
+
+def _types_text(species_types: dict | None, species: str) -> str:
+    t = (species_types or {}).get(species)
+    return f" ({'/'.join(map(str, t))})" if isinstance(t, list) and t else ""
+
+
+def _own_team(req: dict, move_data: dict | None = None, species_types: dict | None = None) -> list[str]:
     lines = []
     for i, mon in enumerate(req.get("side", {}).get("pokemon", []), start=1):
-        bits = [f"{i}. {mon.get('details', mon.get('ident', '?'))}", mon.get("condition", "")]
+        details = mon.get("details", mon.get("ident", "?"))
+        species, comma, rest = details.partition(",")
+        bits = [f"{i}. {species}{_types_text(species_types, species)}{comma}{rest}", mon.get("condition", "")]
         if mon.get("active"):
             bits.append("(active)")
         if mon.get("item"):
@@ -180,28 +215,51 @@ def _own_team(req: dict) -> list[str]:
         if mon.get("ability") or mon.get("baseAbility"):
             bits.append(f"ability: {mon.get('ability') or mon.get('baseAbility')}")
         if mon.get("moves"):
-            bits.append(f"moves: {', '.join(mon['moves'])}")
+            bits.append(f"moves: {', '.join(_move_text(move_data, m) for m in mon['moves'])}")
         lines.append(" ".join(b for b in bits if b))
     return lines
 
 
-def _opponent_lines(view: dict[str, dict]) -> list[str]:
+def _opponent_lines(view: dict[str, dict], move_data: dict | None = None,
+                    species_types: dict | None = None) -> list[str]:
     lines = []
     for species, mon in view.items():
         state = "fainted" if mon["fainted"] else f"HP {mon['hp']}" + (f" {mon['status']}" if mon["status"] else "")
-        moves = f", moves seen: {', '.join(mon['moves'])}" if mon["moves"] else ""
-        lines.append(f"{species}: {state}{moves}")
+        moves = f", moves seen: {', '.join(_move_text(move_data, m) for m in mon['moves'])}" if mon["moves"] else ""
+        lines.append(f"{species}{_types_text(species_types, species)}: {state}{moves}")
     return lines or ["(nothing revealed yet)"]
 
 
-def build_messages(req: dict, log: list[str], seat: str, options: list[tuple[str, str]]) -> list[dict]:
-    """OpenAI-style chat messages (system + user) for one decision."""
+def _option_label(req: dict, choice: str, label: str, move_data: dict | None) -> str:
+    """A move option with the mod's type/category/power facts; every other option is unchanged."""
+    kind, _, n = choice.partition(" ")
+    moves = ((req.get("active") or [{}])[0]).get("moves", [])
+    if kind != "move" or not n.isdigit() or not 0 < int(n) <= len(moves):
+        return label
+    m = moves[int(n) - 1]
+    f = _facts(move_data, m.get("id") or m.get("move", ""))
+    if f is None:
+        return label
+    parts = [f[0], f[1], *_power(f[1], f[2], " power")]
+    if "pp" in m and "maxpp" in m:
+        parts.append(f"{m['pp']}/{m['maxpp']} PP")
+    return f"{m.get('move') or m.get('id', '?')} ({', '.join(parts)})"
+
+
+def build_messages(req: dict, log: list[str], seat: str, options: list[tuple[str, str]],
+                   move_data: dict | None = None, species_types: dict | None = None) -> list[dict]:
+    """OpenAI-style chat messages (system + user) for one decision.
+
+    move_data / species_types come from the mod (MOD-47). Opponent facts are looked up only for what the
+    public log revealed, so extra entries for hidden Pokémon or moves are never printed. Without them the
+    prompt is the same as before.
+    """
     log = public_log(log, seat)
     user = "\n".join([
-        "Your team:", *_own_team(req), "",
-        "Opponent (revealed so far):", *_opponent_lines(opponent_view(log, seat)), "",
+        "Your team:", *_own_team(req, move_data, species_types), "",
+        "Opponent (revealed so far):", *_opponent_lines(opponent_view(log, seat), move_data, species_types), "",
         "Recent battle log:", *(log[-60:] or ["(empty)"]), "",
-        "Legal options:", *(f"- {choice}: {label}" for choice, label in options), "",
+        "Legal options:", *(f"- {choice}: {_option_label(req, choice, label, move_data)}" for choice, label in options), "",
         'Answer with only the JSON object, using the option text (like "move 1") as the choice.',
     ])
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
