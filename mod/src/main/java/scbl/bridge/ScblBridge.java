@@ -337,7 +337,8 @@ public class ScblBridge implements ModInitializer {
         var outcome = Watch.choose(BattleRegistry.getBattleByParticipatingPlayer(player) != null, matchId, running);
         if (outcome.kind() != Watch.Kind.WATCH) return fail(src, outcome.message());
         Match m = MATCHES.get(outcome.id());
-        m.battle.getSpectators().add(player.getUUID());
+        if (Spectators.add(m.battle.getSpectators(), player.getUUID(), m.finished) == Spectators.Add.MATCH_FINISHED)
+            return fail(src, "match " + m.id + " has ended");
         com.cobblemon.mod.common.CobblemonNetwork.INSTANCE.sendPacket(player,
                 new com.cobblemon.mod.common.net.messages.client.battle.BattleInitializePacket(m.battle, null));
         com.cobblemon.mod.common.CobblemonNetwork.INSTANCE.sendPacket(player,
