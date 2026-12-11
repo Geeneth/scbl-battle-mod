@@ -54,6 +54,8 @@ public final class Match {
     /** Last tick at which any seat was given a new request. */
     long lastProgressTick;
     boolean finished;
+    /** Human path (MOD-52): the human's current request, whether it has answered it, and when anything last happened. */
+    private final HumanWatch humanWatch = new HumanWatch();
     /** Non-op challenger whose active-challenge slot this match holds; freed in cleanup. */
     String challenger;
     String winner = "none";
@@ -152,6 +154,10 @@ public final class Match {
                 finish(w, "ended");
             } else if (tick > Stall.maxTicks(human != null)) {
                 abort("timeout");
+            } else if (human != null && trackHuman()) {
+                ScblBridge.LOG.warn("[scbl] {} no progress for {} min after both sides answered, ending", id,
+                        Stall.HUMAN_STALL_TICKS / 20 / 60);
+                abort("stalled");
             } else if (human == null && Stall.stuck(tick, lastProgressTick, deadlineMs)) {
                 ScblBridge.LOG.warn("[scbl] {} no new request for {} s, ending", id, Stall.stuckTicks(deadlineMs) / 20);
                 abort("stalled");
@@ -165,6 +171,21 @@ public final class Match {
             return true;
         }
         return false;
+    }
+
+    private boolean npcApplied() {
+        Seat s = seats[0];
+        return s != null && s.getRequest() != null && s.getRequest() == s.lastAsked && s.appliedTick >= 0;
+    }
+
+    /** MOD-52: logs the human path once per turn and returns true when the player match is frozen (see HumanWatch). */
+    private boolean trackHuman() {
+        ShowdownActionRequest r = human.getRequest();
+        List<String> lines = new ArrayList<>();
+        boolean frozen = humanWatch.update(tick, r, r != null && r.getWait(), !human.getResponses().isEmpty(),
+                npcApplied(), lastProgressTick, id, turn(), lines);
+        for (String l : lines) ScblBridge.LOG.info(l);
+        return frozen;
     }
 
     private void driveSeat(Seat seat) {
@@ -186,6 +207,8 @@ public final class Match {
                 return;
             }
             // Answered but the request never changed: Showdown rejected it (or the reply was lost). Don't wait forever.
+            // MOD-52: a human who has not answered yet is the other side's own business, like a slow model seat.
+            if (HumanWatch.holdNpcFallback(human != null, humanWatch.answered())) return;
             Seat opp = seats[0] == seat ? seats[1] : seats[0];
             ShowdownActionRequest oreq = opp == null ? null : opp.getRequest();
             boolean oppDone = opp == null || oreq == null || oreq.getWait() || (oreq == opp.lastAsked && opp.appliedTick >= 0);
@@ -323,6 +346,7 @@ public final class Match {
         }
         seat.appliedTick = tick;
         seat.lastResponses = responses;
+        if (human != null) ScblBridge.LOG.info(Stall.npcAppliedLine(id, seat.getShowdownId(), battle.getTurn()));
         seat.setActionResponses(responses);
     }
 
@@ -411,9 +435,20 @@ public final class Match {
         });
     }
 
+    private void tellHuman(String text) {
+        try {
+            if (human instanceof com.cobblemon.mod.common.api.battles.model.actor.EntityBackedBattleActor<?> e
+                    && e.getEntity() instanceof net.minecraft.server.level.ServerPlayer p)
+                p.sendSystemMessage(net.minecraft.network.chat.Component.literal(text));
+        } catch (RuntimeException e) {
+            ScblBridge.LOG.warn("[scbl] {} could not tell the player: {}", id, e.toString());
+        }
+    }
+
     /** /scbl stop and the safety timeout. */
     void abort(String why) {
         if (finished) return;
+        if (human != null) tellHuman("The challenge " + id + " was abandoned (" + why + ") and has been ended.");
         try {
             battle.end();
         } catch (RuntimeException e) {
