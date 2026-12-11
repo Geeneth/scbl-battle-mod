@@ -54,7 +54,6 @@ public final class Match {
     /** Last tick at which any seat was given a new request. */
     long lastProgressTick;
     boolean finished;
-    private boolean turnOneLogged;
     /** Human path (MOD-52): the human's current request, whether it has answered it, and when anything last happened. */
     private final HumanWatch humanWatch = new HumanWatch();
     /** Non-op challenger whose active-challenge slot this match holds; freed in cleanup. */
@@ -92,11 +91,9 @@ public final class Match {
             var skinA = Skins.load(ScblBridge.skinsDir(), modelA, ScblBridge.LOG::info);
             var skinB = modelB.equals(modelA) ? skinA : Skins.load(ScblBridge.skinsDir(), modelB, ScblBridge.LOG::info);
             m.seats[0] = Seat.spawn(level, new Vec3(place.ax(), center.y, place.az()), modelA, modelA, teamA, skinA);
-            m.seats[0].face(place.ayaw());
-            ScblBridge.LOG.info(m.seats[0].facingLine(id, 0));
+            m.seats[0].getNpc().setYRot(place.ayaw());
             m.seats[1] = Seat.spawn(level, new Vec3(place.bx(), center.y, place.bz()), modelB, modelB, teamB, skinB);
-            m.seats[1].face(place.byaw());
-            ScblBridge.LOG.info(m.seats[1].facingLine(id, 1));
+            m.seats[1].getNpc().setYRot(place.byaw());
             var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),
                     new BattleSide(m.seats[0]), new BattleSide(m.seats[1]), false);
             if (!(result instanceof SuccessfulBattleStart s)) throw new IllegalStateException("battle did not start: " + result);
@@ -124,8 +121,7 @@ public final class Match {
             for (ChunkPos c : m.chunks) level.setChunkForced(c.x, c.z, true);
             // Skin file read here at match start, not on the tick loop.
             m.seats[0] = Seat.spawn(level, pos, model, model, team, Skins.load(ScblBridge.skinsDir(), model, ScblBridge.LOG::info));
-            m.seats[0].face(Challenge.yawFacing(pos.x, pos.z, playerPos.x, playerPos.z));
-            ScblBridge.LOG.info(m.seats[0].facingLine(id, 0));
+            m.seats[0].getNpc().setYRot(Challenge.yawFacing(pos.x, pos.z, playerPos.x, playerPos.z));
             m.human = human;
             var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),
                     new BattleSide(m.seats[0]), new BattleSide(human), false);
@@ -155,7 +151,6 @@ public final class Match {
     boolean tick() {
         tick++;
         if (!finished) {
-            holdFacing();
             if (battle.getEnded()) {
                 BattleActor w = battle.getWinners().isEmpty() ? null : battle.getWinners().get(0);
                 finish(w, "ended");
@@ -178,26 +173,6 @@ public final class Match {
             return true;
         }
         return false;
-    }
-
-    /**
-     * MOD-55: EasyNPC goals (look at player, look around) can turn an NPC. Once a second, any seat whose angles
-     * drifted is turned back; the first time the battle reaches turn 1 the angles are logged (drifted if they changed).
-     */
-    private void holdFacing() {
-        if (!turnOneLogged && battle != null && turn() >= 1) {
-            turnOneLogged = true;
-            for (int i = 0; i < seats.length; i++)
-                if (seats[i] != null) ScblBridge.LOG.info(seats[i].facingLine(id, i));
-        }
-        if (!Facing.holdDue(tick)) return;
-        for (Seat s : seats) {
-            try {
-                if (s != null && s.getNpc() != null && s.drifted()) s.face(s.wantedYaw);
-            } catch (RuntimeException e) {
-                ScblBridge.LOG.warn("[scbl] {} facing hold failed: {}", id, e.toString());
-            }
-        }
     }
 
     private boolean npcApplied() {

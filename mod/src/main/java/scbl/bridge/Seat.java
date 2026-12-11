@@ -33,9 +33,6 @@ public class Seat extends NPCBattleActor {
     /** Stall fallbacks sent for lastAsked that did not get it accepted; reset on every new request. */
     public int stallFallbacks;
 
-    /** The yaw this seat was told to face; the hold re-applies it. */
-    public float wantedYaw;
-
     private Seat(NPCEntity npc, List<BattlePokemon> team, String modelId, String displayName) {
         super(npc, team, 5, new RandomBattleAI());
         this.modelId = modelId;
@@ -58,31 +55,6 @@ public class Seat extends NPCBattleActor {
         npc.setCustomName(Component.literal(displayName));
         level.addFreshEntity(npc);
         return new Seat(npc, team, modelId, displayName);
-    }
-
-    /** MOD-55: the one place that turns a seat. Sets body yaw, head yaw, body-rotation and the previous-tick values together. */
-    public void face(float yaw) {
-        wantedYaw = yaw;
-        NPCEntity n = getNpc();
-        n.setYRot(yaw);
-        n.setXRot(0f);
-        n.setYHeadRot(yaw);
-        n.setYBodyRot(yaw);
-        n.yRotO = yaw;
-        n.xRotO = 0f;
-        n.yHeadRotO = yaw;
-        n.yBodyRotO = yaw;
-    }
-
-    /** Logs the NPC's current angles (with a drifted marker when they differ from the wanted yaw). */
-    public String facingLine(String matchId, int index) {
-        NPCEntity n = getNpc();
-        return Facing.line(matchId, index, wantedYaw, n.getYRot(), n.getYHeadRot(), n.yBodyRot);
-    }
-
-    public boolean drifted() {
-        NPCEntity n = getNpc();
-        return Facing.drifted(wantedYaw, n.getYRot(), n.getYHeadRot(), n.yBodyRot);
     }
 
     /** Spike rule: never answer on the server thread from here; Match's tick loop asks the brain. */
