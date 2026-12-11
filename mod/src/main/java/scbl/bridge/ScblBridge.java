@@ -98,6 +98,10 @@ public class ScblBridge implements ModInitializer {
                                 .executes(ctx -> stop(ctx.getSource(), null))
                                 .then(Commands.argument("matchId", StringArgumentType.greedyString())
                                         .executes(ctx -> stop(ctx.getSource(), StringArgumentType.getString(ctx, "matchId")))))
+                        .then(Commands.literal("watch")
+                                .executes(ctx -> watch(ctx.getSource(), null))
+                                .then(Commands.argument("matchId", StringArgumentType.greedyString())
+                                        .executes(ctx -> watch(ctx.getSource(), StringArgumentType.getString(ctx, "matchId")))))
                         .then(Commands.literal("status").requires(src -> src.hasPermission(2)).executes(ctx -> status(ctx.getSource())))));
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -316,6 +320,30 @@ public class ScblBridge implements ModInitializer {
             say(src, "stopped " + m.id);
         }
         return targets.size();
+    }
+
+    /**
+     * Any player may watch. The only thing done to the battle is Cobblemon's own spectator route (what
+     * SpectateBattleHandler.spectateBattle does): add the player's UUID to PokemonBattle.getSpectators() and send them
+     * BattleInitializePacket(battle, null) plus the chat log. A spectator is only a UUID in that set; it is not an
+     * actor, so it has no request, cannot choose, flee or end the battle, and the set goes away with the battle.
+     */
+    private static int watch(CommandSourceStack src, String matchId) {
+        if (!(src.getEntity() instanceof net.minecraft.server.level.ServerPlayer player))
+            return fail(src, "only a player can use /scbl watch");
+        List<String> running = new ArrayList<>();
+        for (Match m : MATCHES.values())
+            if (!m.finished && m.human == null && m.battle != null) running.add(m.id);
+        var outcome = Watch.choose(BattleRegistry.getBattleByParticipatingPlayer(player) != null, matchId, running);
+        if (outcome.kind() != Watch.Kind.WATCH) return fail(src, outcome.message());
+        Match m = MATCHES.get(outcome.id());
+        m.battle.getSpectators().add(player.getUUID());
+        com.cobblemon.mod.common.CobblemonNetwork.INSTANCE.sendPacket(player,
+                new com.cobblemon.mod.common.net.messages.client.battle.BattleInitializePacket(m.battle, null));
+        com.cobblemon.mod.common.CobblemonNetwork.INSTANCE.sendPacket(player,
+                new com.cobblemon.mod.common.net.messages.client.battle.BattleMessagePacket(m.battle.getChatLog()));
+        say(src, outcome.message());
+        return 1;
     }
 
     private static int status(CommandSourceStack src) {

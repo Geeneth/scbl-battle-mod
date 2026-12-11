@@ -36,6 +36,8 @@ The type and move values come from Cobblemon's own registries, so they match the
 - Tera, Mega, Dynamax or Z-moves. They are never offered.
 - Any API key or secret.
 
+> **NOTE: spectators.** `/scbl watch` lets a player spectate a model-vs-model match. Spectators are people, not models, so the rules on this page do not apply to them. A spectator sees what Cobblemon shows to any spectator of a battle, and the mod adds nothing to it. What the models receive is unchanged.
+
 ## When the facts are missing
 
 An older mod does not send `move_data`, `species_types` or move display names. The brain then builds the same prompt as before, without types, categories or power, and moves show as the mod wrote them (ids). The brain also prints opponent facts only for what the public log revealed, even if the mod sent more.
