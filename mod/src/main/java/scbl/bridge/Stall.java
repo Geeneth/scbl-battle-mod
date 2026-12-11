@@ -49,4 +49,33 @@ final class Stall {
     static boolean stalled(long tick, long ownApplied, long oppApplied) {
         return ownApplied >= 0 && tick - Math.max(ownApplied, oppApplied) > TICKS;
     }
+
+    /** A human match with an NPC answer applied and the human's answer in, but no new request for this long, is frozen. */
+    static final int HUMAN_STALL_TICKS = 20 * 60 * 10;
+
+    /**
+     * MOD-52. True when a player match is frozen: the NPC's answer is applied AND the human's answer is in (so nobody is
+     * thinking any more) and nothing has happened since quietSince for more than 10 minutes. While the human has not
+     * answered, the NPC is only waiting for them: that is a slow human, never a stall (the 30 minute cap still bounds it).
+     */
+    static boolean humanStalled(long tick, boolean npcApplied, boolean humanAnswered, long quietSince) {
+        return npcApplied && humanAnswered && tick - quietSince > HUMAN_STALL_TICKS;
+    }
+
+    /** True when the NPC's answer is in and only the human is still to answer. */
+    static boolean waitingForHuman(boolean npcApplied, boolean humanAnswered) {
+        return npcApplied && !humanAnswered;
+    }
+
+    static String humanAnsweredLine(String id, int turn) {
+        return "[scbl] " + id + " human answered turn " + turn;
+    }
+
+    static String waitingForHumanLine(String id, int turn) {
+        return "[scbl] " + id + " waiting for human turn " + turn;
+    }
+
+    static String npcAppliedLine(String id, String seat, int turn) {
+        return "[scbl] " + id + " " + seat + " answer applied turn " + turn;
+    }
 }
