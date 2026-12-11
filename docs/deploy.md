@@ -39,7 +39,22 @@ The brain refuses to start without it. It answers 401 to any call that lacks it.
 1. Set it as the environment variable `SCBL_BRIDGE_SECRET` on the brain.
 
 Never write the secret into a file in git. Never put it in `scbl-bridge.json`.
-In Crafty, add it to the server's environment in the server settings, or export it in the start script.
+
+### Crafty does not pass its environment to the server
+
+Setting `SCBL_BRIDGE_SECRET` on the Crafty container is not enough.
+Crafty does not hand its container's environment to the Minecraft server.
+The mod then logs `brain unreachable: IllegalStateException SCBL_BRIDGE_SECRET is not set`.
+
+The fix: open the server's Config tab. Put `env SCBL_BRIDGE_SECRET=YOUR_SECRET` in front of the Server Execution Command. For example:
+
+```
+env SCBL_BRIDGE_SECRET=YOUR_SECRET "/path/to/java-21/bin/java" -Xms2G -Xmx6G -jar fabric-server.jar nogui
+```
+
+What this means for safety: the secret now lives in Crafty's own settings.
+Anyone who can open Crafty's web page can read it.
+Keep Crafty's web page private. Do not forward its port and do not put it behind a tunnel.
 
 ## 3. The brain
 
@@ -72,8 +87,10 @@ The brain prints `brain listening on 127.0.0.1:8765 with models ...` when it is 
 Use this when the brain and the Minecraft server are in different containers or machines.
 The repo already has `brain/Dockerfile`. The README has a "Run the brain on ZimaOS" section with the same idea.
 
-**Untested.** I did not run any Docker command in this guide. No Docker was available when I wrote it.
-Check each command on your machine before you rely on it.
+The `docker build`, `docker run` and health check commands below were run and worked on ZimaOS.
+The other Docker commands in this guide (`docker logs`, the volume choice) were not run.
+
+NOTE: Build the brain image from its own clone of the repo. Do not use a folder that another tool also uses. If that tool changes the branch, the image would change with it.
 
 Build from the repo root:
 
@@ -81,19 +98,31 @@ Build from the repo root:
 docker build -f brain/Dockerfile -t scbl-brain .
 ```
 
-Run it. Replace `192.0.2.10` with the LAN address of the machine that runs Docker:
+First put the secret and the key in your shell without typing them on the command line.
+`read -rs` hides what you type and keeps it out of your shell history:
+
+```
+read -rs SCBL_BRIDGE_SECRET; export SCBL_BRIDGE_SECRET
+read -rs OPENROUTER_API_KEY; export OPENROUTER_API_KEY
+```
+
+Paste each value, then press Enter. Nothing shows on screen. Skip the second line if you only use `random`.
+
+Run it. Replace `192.0.2.10` with the LAN address of the machine that runs Docker, and `/path/on/host/matches` with a folder you made:
 
 ```
 docker run -d --name scbl-brain --restart unless-stopped \
   -p 192.0.2.10:8765:8765 \
-  -v scbl-matches:/data -e BRAIN_MATCH_DIR=/data \
+  -v /path/on/host/matches:/data -e BRAIN_MATCH_DIR=/data \
   -e SCBL_BRIDGE_SECRET -e OPENROUTER_API_KEY \
   scbl-brain
 ```
 
 - `--restart unless-stopped` starts the brain again after a reboot.
-- `-v scbl-matches:/data` with `BRAIN_MATCH_DIR=/data` keeps the match logs when you replace the container.
+- `-v /path/on/host/matches:/data` with `BRAIN_MATCH_DIR=/data` keeps the match logs in a folder on the host. You can read them in a file manager, and they stay when you replace the container.
+- The other choice is a Docker volume: `-v scbl-matches:/data` with the same `BRAIN_MATCH_DIR=/data`. The logs then live inside Docker's storage and are harder to reach.
 - `-e SCBL_BRIDGE_SECRET` with no value copies the variable from your shell. Export it first.
+- Under plain `sudo`, that copies nothing, because `sudo` clears the environment. The container then exits at once. Either add your user to the `docker` group (`sudo usermod -aG docker $USER`, then log in again) and run `docker` without `sudo`, or use `sudo -E docker run ...`. Do not put the secret on the command line.
 - The image sets `BRAIN_HOST=0.0.0.0` inside the container, so the brain accepts connections from other containers.
 - Publish the port on your LAN address only. Never write a bare `-p 8765:8765`.
 - Make sure the machine's firewall allows port 8765 only from your LAN.
@@ -105,6 +134,9 @@ curl -H "Authorization: Bearer $SCBL_BRIDGE_SECRET" http://HOST:PORT/health
 ```
 
 Replace `HOST:PORT` with the brain's address, for example `192.0.2.10:8765`.
+To find the machine's home-network address, run `hostname -I`. That command does not exist on every system.
+Then use `ip route get 1.1.1.1` and read the address after `src`.
+Give the brain machine a fixed address (a reservation in your router, or a static address). If the address changes, `brainUrl` breaks after a reboot.
 A healthy brain answers `{"ok": true, "models": {...}}`.
 Without the header it answers 401.
 
@@ -142,6 +174,8 @@ A complete example:
 | `deadlineMs` | `180000` | How long a model has to answer a move, in milliseconds. The mod waits this long plus 15 seconds for the brain. |
 | `playerModels` | `["deepseek-flash-low"]` | Models that players without op may challenge. Ops may use any model. |
 | `challengeCooldownSeconds` | `300` | Seconds a player without op must wait between challenges. Ops are exempt. |
+
+The default arena `y` of `-60` suits a flat world. A void world has no ground there. See section 6 and the troubleshooting table.
 
 Leave out `playerModels` and `challengeCooldownSeconds` to use the defaults.
 Every id in `playerModels` must be a key in `brain/models.json`.
@@ -182,6 +216,9 @@ snorlax level=50
 | `/scbl status` | Op | `/scbl status` |
 
 - `match` pits two models against each other. From the console it uses the `arena` block. From a player it uses the player's position.
+- A console match always uses the `arena` block. In a void world there is no ground there, and the NPCs fall (`died: ... fell out of the world`). There are two fixes:
+  - Run `/scbl match` as an op player standing on a block. A player match starts at the player.
+  - Or build a floor, for example `/fill -15 64 -15 15 64 15 minecraft:stone`, and set `arena.y` one block above it (here `65`).
 - `challenge` makes an NPC trainer appear 4 blocks in front of you. You need a healthy party. You cannot start a second challenge during one.
 - Players without op may use only the models in `playerModels`, and wait out the cooldown.
 - `stop` with no id ends every running match. With an id it ends that match.
@@ -192,10 +229,14 @@ Model ids are the keys in `brain/models.json`, for example `random`, `deepseek-f
 
 ## 7. First test
 
+Other mods in the `mods` folder, for example EasyNPC or WorldEdit, are not needed.
+If the server misbehaves, remove them and test again.
+
 - [ ] The `curl` health check answers `{"ok": true, ...}`.
 - [ ] The server log has the line `[scbl] bridge loaded`.
 - [ ] Both sample teams exist in `config/scbl/teams/`.
 - [ ] Run `/scbl match random a random b` as op. A winner appears. A match takes a few minutes.
+- [ ] To see a match, stand near the arena. The NPCs send their Pokémon out in the world, so you see them only when a player is close.
 - [ ] Join as a player. Run `/scbl challenge deepseek-flash-low a`. The NPC appears and battles you. (This uses a paid model, so `OPENROUTER_API_KEY` must be set on the brain. To try it free, run it as op with `random`.)
 
 ## 8. If something goes wrong
@@ -206,6 +247,9 @@ Model ids are the keys in `brain/models.json`, for example `random`, `deepseek-f
 | `brain unreachable` in chat, or `fallback p1 ConnectException` in the server log. Moves become random. | The brain is down or `brainUrl` is wrong. Run the health check from the Minecraft machine. Check the host, the port and the firewall. In Docker, `BRAIN_HOST` must be `0.0.0.0` (the image sets it) and the port must be published. |
 | `brain unreachable` and a 401 from the health check | The two `SCBL_BRIDGE_SECRET` values differ. Set the same value on both and restart both. |
 | `brain unreachable` and the message `SCBL_BRIDGE_SECRET is not set` | The Minecraft server has no `SCBL_BRIDGE_SECRET`. Set it and restart the server. |
+| `brain unreachable: IllegalStateException SCBL_BRIDGE_SECRET is not set`, but the Crafty container has the variable | Crafty does not pass its environment to the server. Put `env SCBL_BRIDGE_SECRET=YOUR_SECRET` in front of the Server Execution Command (section 2). |
+| The NPCs fall out of the world (`died: ... fell out of the world`) | A void world has no ground at the arena. Run `/scbl match` as an op standing on a block, or build a floor and set `arena.y` one block above it (section 6). |
+| The brain container exits at once, and `docker logs scbl-brain` says the secret is not set | You ran `docker` under plain `sudo`, which clears the environment, so the secret was empty. Add your user to the `docker` group, or use `sudo -E` (section 3). |
 | `fallback p1 HttpTimeoutException` (or `TimeoutException`) in the server log | The brain did not answer in time. Use a faster model or raise `deadlineMs`. |
 | Brain log lines with `"fallback": true` and `"reasoning": "fallback: deadline"` | The model was slower than the deadline. The brain played a random legal move. |
 | Brain log lines with `"reasoning": "fallback: RuntimeError"` and no model reply | Most likely the model's key variable (for example `OPENROUTER_API_KEY`) is not set on the brain, or the provider answered with an error. Set the key and restart the brain. |
