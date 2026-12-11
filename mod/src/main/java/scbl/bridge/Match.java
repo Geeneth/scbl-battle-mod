@@ -486,6 +486,8 @@ public final class Match {
 
     /** Removes the NPCs and any of their Pokémon entities, unforces the chunks, unregisters the match. */
     void cleanup() {
+        // Cobblemon's end() does not empty the spectator set; do it here so nothing is left behind (invariant 4).
+        if (battle != null) Spectators.clearAll(battle.getSpectators());
         for (Seat s : seats) {
             if (s == null) continue;
             for (BattlePokemon bp : s.getPokemonList()) {
