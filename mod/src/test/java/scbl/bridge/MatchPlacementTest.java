@@ -58,4 +58,25 @@ class MatchPlacementTest {
         double rb = Math.toRadians(p.byaw());
         assertEquals(p.ax(), p.bx() - Math.sin(rb) * 6, 1e-6);
     }
+
+    @Test
+    void bothSeatChunksAreForcedAndAllReleasedAtCleanup() {
+        // Player at x=15.5 (chunk 0, near the edge), yaw -90 (east): seats at x=18.5 (chunk 1) and x=12.5 (chunk 0);
+        // yaw 0 (south) at z=15.5: seat A z=18.5 (chunk 1), seat B z=12.5 (chunk 0).
+        for (float yaw : new float[] {-90f, 0f, 45f}) {
+            var center = new net.minecraft.world.phys.Vec3(15.5, 64, 15.5);
+            var p = Challenge.playerMatch(15.5, 15.5, yaw);
+            var chunks = Challenge.chunksFor(center, p);
+            assertTrue(chunks.contains(Challenge.chunkOf(center)));
+            assertTrue(chunks.contains(Challenge.chunkOf(new net.minecraft.world.phys.Vec3(p.ax(), 64, p.az()))));
+            assertTrue(chunks.contains(Challenge.chunkOf(new net.minecraft.world.phys.Vec3(p.bx(), 64, p.bz()))));
+            var forced = new java.util.HashSet<String>();
+            Challenge.setAllForced(chunks, (x, z, f) -> { if (f) forced.add(x + "," + z); else forced.remove(x + "," + z); }, true);
+            assertEquals(chunks.size(), forced.size());
+            Challenge.setAllForced(chunks, (x, z, f) -> { if (f) forced.add(x + "," + z); else forced.remove(x + "," + z); }, false);
+            assertTrue(forced.isEmpty(), "no chunk may stay forced after cleanup");
+        }
+        var east = Challenge.playerMatch(15.5, 15.5, -90f);
+        assertTrue(Challenge.chunksFor(new net.minecraft.world.phys.Vec3(15.5, 64, 15.5), east).size() >= 2);
+    }
 }

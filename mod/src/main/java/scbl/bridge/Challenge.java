@@ -53,4 +53,25 @@ public final class Challenge {
     public static float yawFacing(double fromX, double fromZ, double px, double pz) {
         return (float) Math.toDegrees(Math.atan2(-(px - fromX), pz - fromZ));
     }
+
+    static net.minecraft.world.level.ChunkPos chunkOf(net.minecraft.world.phys.Vec3 p) {
+        return new net.minecraft.world.level.ChunkPos((int) Math.floor(p.x) >> 4, (int) Math.floor(p.z) >> 4);
+    }
+
+    /** Chunks a match would force: the center (arena block or player) and both seats' chunks. */
+    public static java.util.Set<net.minecraft.world.level.ChunkPos> chunksFor(net.minecraft.world.phys.Vec3 center, SeatPlacement p) {
+        var s = new java.util.LinkedHashSet<net.minecraft.world.level.ChunkPos>();
+        s.add(chunkOf(center));
+        s.add(chunkOf(new net.minecraft.world.phys.Vec3(p.ax(), center.y, p.az())));
+        s.add(chunkOf(new net.minecraft.world.phys.Vec3(p.bx(), center.y, p.bz())));
+        return s;
+    }
+
+    /** Sets a chunk's forced flag; the server level's setChunkForced in the game, a fake in tests. */
+    interface ChunkForcer { void set(int x, int z, boolean forced); }
+
+    /** Forces every chunk in the set (start) or releases every one (cleanup). */
+    static void setAllForced(java.util.Set<net.minecraft.world.level.ChunkPos> chunks, ChunkForcer f, boolean forced) {
+        for (var c : chunks) f.set(c.x, c.z, forced);
+    }
 }

@@ -74,14 +74,9 @@ public final class Match {
         return new ChunkPos((int) Math.floor(p.x) >> 4, (int) Math.floor(p.z) >> 4);
     }
 
-    /** Chunks a match would force: the center (arena block or player) and both seats' chunks. */
-    public static Set<ChunkPos> chunksFor(Vec3 center, Challenge.SeatPlacement p) {
-        Set<ChunkPos> s = new java.util.LinkedHashSet<>();
-        s.add(chunkOf(center));
-        s.add(chunkOf(new Vec3(p.ax(), center.y, p.az())));
-        s.add(chunkOf(new Vec3(p.bx(), center.y, p.bz())));
-        return s;
-    }
+    public static Set<ChunkPos> chunksFor(Vec3 center, Challenge.SeatPlacement p) { return Challenge.chunksFor(center, p); }
+
+    static void setAllForced(Set<ChunkPos> chunks, Challenge.ChunkForcer f, boolean forced) { Challenge.setAllForced(chunks, f, forced); }
 
     /** Forces the chunks, spawns both seats at the placement (facing each other), starts the battle and registers the match. */
     public static Match start(MinecraftServer server, ServerLevel level, Vec3 center, Challenge.SeatPlacement place, String id, BrainClient brain,
@@ -91,7 +86,7 @@ public final class Match {
         try {
             m.chunks.addAll(chunksFor(center, place));
             // Spike rule: with nobody online vanilla stops ticking entities unless the chunk is force-loaded.
-            for (ChunkPos c : m.chunks) level.setChunkForced(c.x, c.z, true);
+            setAllForced(m.chunks, level::setChunkForced, true);
             // Skin files are read here, once per model, as the match starts: never on the server tick loop.
             var skinA = Skins.load(ScblBridge.skinsDir(), modelA, ScblBridge.LOG::info);
             var skinB = modelB.equals(modelA) ? skinA : Skins.load(ScblBridge.skinsDir(), modelB, ScblBridge.LOG::info);
@@ -474,7 +469,7 @@ public final class Match {
             }
             if (s.getNpc() != null) s.getNpc().discard();
         }
-        for (ChunkPos c : chunks) level.setChunkForced(c.x, c.z, false);
+        setAllForced(chunks, level::setChunkForced, false);
         ScblBridge.MATCHES.remove(id);
         if (challenger != null) ScblBridge.policy.end(challenger);
     }
