@@ -55,10 +55,7 @@ public final class Match {
     long lastProgressTick;
     boolean finished;
     /** Human path (MOD-52): the human's current request, whether it has answered it, and when anything last happened. */
-    private ShowdownActionRequest humanReq;
-    private boolean humanAnswered;
-    private boolean humanWaitLogged;
-    private long humanQuietSince;
+    private final HumanWatch humanWatch = new HumanWatch();
     /** Non-op challenger whose active-challenge slot this match holds; freed in cleanup. */
     String challenger;
     String winner = "none";
@@ -176,47 +173,19 @@ public final class Match {
         return false;
     }
 
-    /** True when the human's answer is in: no question open, a wait, or responses recorded. */
-    private boolean humanHasAnswered() {
-        ShowdownActionRequest r = human.getRequest();
-        return r == null || r.getWait() || !human.getResponses().isEmpty();
-    }
-
     private boolean npcApplied() {
         Seat s = seats[0];
         return s != null && s.getRequest() != null && s.getRequest() == s.lastAsked && s.appliedTick >= 0;
     }
 
-    /**
-     * MOD-52: logs the human's answer once per turn and returns true when the player match is frozen.
-     * How a slow human differs from a stall: while the human has not answered, the NPC is only waiting for them
-     * (waitingForHuman), so the 10 minute clock does not run and the match is not ended; it starts only once both
-     * the NPC's answer and the human's answer are in and the request still does not change.
-     */
+    /** MOD-52: logs the human path once per turn and returns true when the player match is frozen (see HumanWatch). */
     private boolean trackHuman() {
         ShowdownActionRequest r = human.getRequest();
-        if (r != humanReq) {
-            humanReq = r;
-            humanAnswered = false;
-            humanWaitLogged = false;
-            humanQuietSince = tick;
-        }
-        boolean answered = humanHasAnswered();
-        if (answered && !humanAnswered && r != null && !r.getWait()) {
-            ScblBridge.LOG.info(Stall.humanAnsweredLine(id, turn()));
-            humanQuietSince = tick;
-        }
-        humanAnswered = answered;
-        boolean applied = npcApplied();
-        if (Stall.waitingForHuman(applied, answered)) {
-            if (!humanWaitLogged) {
-                humanWaitLogged = true;
-                ScblBridge.LOG.info(Stall.waitingForHumanLine(id, turn()));
-            }
-            humanQuietSince = tick; // a thinking human is not a stall
-            return false;
-        }
-        return Stall.humanStalled(tick, applied, answered, Math.max(humanQuietSince, lastProgressTick));
+        List<String> lines = new ArrayList<>();
+        boolean frozen = humanWatch.update(tick, r, r != null && r.getWait(), !human.getResponses().isEmpty(),
+                npcApplied(), lastProgressTick, id, turn(), lines);
+        for (String l : lines) ScblBridge.LOG.info(l);
+        return frozen;
     }
 
     private void driveSeat(Seat seat) {
@@ -239,7 +208,7 @@ public final class Match {
             }
             // Answered but the request never changed: Showdown rejected it (or the reply was lost). Don't wait forever.
             // MOD-52: a human who has not answered yet is the other side's own business, like a slow model seat.
-            if (human != null && !humanHasAnswered()) return;
+            if (HumanWatch.holdNpcFallback(human != null, humanWatch.answered())) return;
             Seat opp = seats[0] == seat ? seats[1] : seats[0];
             ShowdownActionRequest oreq = opp == null ? null : opp.getRequest();
             boolean oppDone = opp == null || oreq == null || oreq.getWait() || (oreq == opp.lastAsked && opp.appliedTick >= 0);
