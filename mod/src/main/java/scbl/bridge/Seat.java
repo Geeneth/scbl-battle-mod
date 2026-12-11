@@ -7,12 +7,14 @@ import com.cobblemon.mod.common.battles.ai.RandomBattleAI;
 import com.cobblemon.mod.common.battles.pokemon.BattlePokemon;
 import com.cobblemon.mod.common.entity.npc.NPCBattleActor;
 import com.cobblemon.mod.common.entity.npc.NPCEntity;
+import com.cobblemon.mod.common.entity.npc.NPCPlayerModelType;
 import com.google.gson.JsonObject;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /** One model's seat: an NPC-backed battle actor. The tick loop in Match owns asking and answering. */
@@ -37,9 +39,18 @@ public class Seat extends NPCBattleActor {
         this.displayName = displayName;
     }
 
-    public static Seat spawn(ServerLevel level, Vec3 pos, String modelId, String displayName, List<BattlePokemon> team) {
+    public static Seat spawn(ServerLevel level, Vec3 pos, String modelId, String displayName, List<BattlePokemon> team,
+                             Optional<Skins.Skin> skin) {
         NPCEntity npc = new NPCEntity(level);
         npc.setNpc(NPCClasses.random());
+        // The skin travels in the entity data, so no resource pack is needed. A failure keeps the default look.
+        skin.ifPresent(s -> {
+            try {
+                npc.loadTexture(s.file().toUri(), s.slim() ? NPCPlayerModelType.SLIM : NPCPlayerModelType.DEFAULT);
+            } catch (Exception e) { // Kotlin does not declare the IOException
+                ScblBridge.LOG.info(Skins.fallbackLine(modelId, "cannot apply file"));
+            }
+        });
         npc.setPos(pos.x, pos.y, pos.z);
         npc.setCustomName(Component.literal(displayName));
         level.addFreshEntity(npc);

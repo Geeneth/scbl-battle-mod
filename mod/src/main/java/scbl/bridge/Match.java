@@ -91,8 +91,11 @@ public final class Match {
             m.chunks.addAll(chunksFor(center));
             // Spike rule: with nobody online vanilla stops ticking entities unless the chunk is force-loaded.
             for (ChunkPos c : m.chunks) level.setChunkForced(c.x, c.z, true);
-            m.seats[0] = Seat.spawn(level, center, modelA, modelA, teamA);
-            m.seats[1] = Seat.spawn(level, center.add(6, 0, 0), modelB, modelB, teamB);
+            // Skin files are read here, once per model, as the match starts: never on the server tick loop.
+            var skinA = Skins.load(ScblBridge.skinsDir(), modelA, ScblBridge.LOG::info);
+            var skinB = modelB.equals(modelA) ? skinA : Skins.load(ScblBridge.skinsDir(), modelB, ScblBridge.LOG::info);
+            m.seats[0] = Seat.spawn(level, center, modelA, modelA, teamA, skinA);
+            m.seats[1] = Seat.spawn(level, center.add(6, 0, 0), modelB, modelB, teamB, skinB);
             var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),
                     new BattleSide(m.seats[0]), new BattleSide(m.seats[1]), false);
             if (!(result instanceof SuccessfulBattleStart s)) throw new IllegalStateException("battle did not start: " + result);
@@ -118,7 +121,8 @@ public final class Match {
             m.chunks.add(chunkOf(pos));
             // Spike rule: force-load the chunks so the NPC keeps ticking.
             for (ChunkPos c : m.chunks) level.setChunkForced(c.x, c.z, true);
-            m.seats[0] = Seat.spawn(level, pos, model, model, team);
+            // Skin file read here at match start, not on the tick loop.
+            m.seats[0] = Seat.spawn(level, pos, model, model, team, Skins.load(ScblBridge.skinsDir(), model, ScblBridge.LOG::info));
             m.seats[0].getNpc().setYRot(Challenge.yawFacing(pos.x, pos.z, playerPos.x, playerPos.z));
             m.human = human;
             var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),

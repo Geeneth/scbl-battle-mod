@@ -297,6 +297,11 @@ public class ScblBridge implements ModInitializer {
         return 1;
     }
 
+    /** Where skin PNGs live: config/scbl/skins in the server folder. */
+    static Path skinsDir() {
+        return FabricLoader.getInstance().getConfigDir().resolve("scbl/skins");
+    }
+
     private static int stop(CommandSourceStack src, String matchId) {
         List<Match> targets = new ArrayList<>();
         if (matchId == null) targets.addAll(MATCHES.values());

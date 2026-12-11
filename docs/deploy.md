@@ -206,6 +206,20 @@ gengar level=50
 snorlax level=50
 ```
 
+### Skins (optional)
+
+Each model's NPC can wear its own skin, so viewers can tell the bots apart. Without a skin file the NPC keeps its default look.
+
+- Put a PNG at `config/scbl/skins/KEY.png` in the server folder, where `KEY` is a key in `brain/models.json` (for example `claude-sonnet.png`).
+- `KEY` may only have letters, digits, `_` and `-`. Any other key is refused, so a model key can never point outside the folder.
+- The PNG must be a Minecraft skin: 64 by 64, or 64 by 32 for the old format. The file must be 64 KB or smaller.
+- Arms are classic (wide) by default. For slim (Alex-style) arms, add an empty file `KEY.slim` next to the PNG.
+- The skin travels in the NPC's entity data, so players need no resource pack. The mod makes no network calls and looks up no player names.
+- The file is read once when a match starts. Change a skin and the next match uses it.
+- If the file is missing or not valid, the match goes on with the default look and the log has one line: `[scbl] skin for KEY not used: REASON`.
+- You can export a skin PNG from any Minecraft skin editor, or download one from a public skin gallery and check its licence.
+- Both seats of a match may use the same model; they then wear the same skin.
+
 ## 6. The commands
 
 | Command | Who | Example |
