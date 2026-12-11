@@ -181,6 +181,35 @@ Leave out `playerModels` and `challengeCooldownSeconds` to use the defaults.
 Every id in `playerModels` must be a key in `brain/models.json`.
 If the file cannot be read, the mod logs a warning and uses all defaults.
 
+## Updating
+
+Use this when you have a new version of the mod or the brain.
+No match should be running while you replace anything. Run `/scbl status` first.
+
+The mod:
+
+1. Build the new jar: `cd mod && ./gradlew build --no-daemon`. The jar is in `mod/build/libs/`.
+1. In Crafty, delete the old scbl jar from `mods/`. Two scbl jars clash.
+1. Upload the new jar to `mods/`.
+1. Restart the server.
+
+The brain (Docker):
+
+1. In the repo clone, run `git pull --ff-only`.
+1. Build the image from the repo root: `docker build -f brain/Dockerfile -t scbl-brain .`
+1. Put the secret and the key in your shell:
+
+```
+read -rs SCBL_BRIDGE_SECRET; export SCBL_BRIDGE_SECRET
+read -rs OPENROUTER_API_KEY; export OPENROUTER_API_KEY
+```
+
+1. Remove the old container: `docker rm -f scbl-brain`
+1. Run the same `docker run` command as in section 3 (Option B). Use your LAN address in place of `192.0.2.10`.
+1. Check it with the health curl from section 3.
+
+The secret must be the same value as the one in Crafty's Server Execution Command (`env SCBL_BRIDGE_SECRET=YOUR_SECRET`).
+
 ## 5. The teams
 
 Team files go in `config/scbl/teams/NAME.txt` in the server folder.
@@ -231,7 +260,8 @@ Each model's NPC can wear its own skin, so viewers can tell the bots apart. With
 | `/scbl watch [matchId]` | Any player | `/scbl watch` or `/scbl watch 2026-01-01T12-00-00_random-vs-random` |
 
 - `match` pits two models against each other. From the console it uses the `arena` block. From a player it uses the player's position.
-- When a player starts a match, model A's NPC appears 3 blocks in front of the player and model B's 3 blocks behind, both facing the player and each other; a console match puts them 6 blocks apart on the x axis, also facing each other.
+- When a player starts a match, model A's NPC appears 3 blocks in front of the player and model B's 3 blocks behind. They face each other, with the player between them. A console match puts them 6 blocks apart on the x axis, also facing each other.
+- **Not yet seen in a game:** the facing was not seen working every time. See Known issues.
 - A console match always uses the `arena` block. In a void world there is no ground there, and the NPCs fall (`died: ... fell out of the world`). There are two fixes:
   - Run `/scbl match` as an op player standing on a block. A player match starts at the player.
   - Or build a floor, for example `/fill -15 64 -15 15 64 15 minecraft:stone`, and set `arena.y` one block above it (here `65`).
@@ -254,7 +284,13 @@ If the server misbehaves, remove them and test again.
 - [ ] Both sample teams exist in `config/scbl/teams/`.
 - [ ] Run `/scbl match random a random b` as op. A winner appears. A match takes a few minutes.
 - [ ] To see a match, stand near the arena. The NPCs send their Pokémon out in the world, so you see them only when a player is close.
-- [ ] Join as a player. Run `/scbl challenge deepseek-flash-low a`. The NPC appears and battles you. (This uses a paid model, so `OPENROUTER_API_KEY` must be set on the brain. To try it free, run it as op with `random`.)
+- [ ] Join as a player. Run `/scbl challenge deepseek-flash-low a`. Known to freeze, see Known issues. The NPC appears and battles you. (This uses a paid model, so `OPENROUTER_API_KEY` must be set on the brain. To try it free, run it as op with `random`.)
+
+These three cannot run headless. They need a person in the game:
+
+- [ ] Run `/scbl watch` while a match runs. You see the match as a spectator.
+- [ ] Put a skin file for one model in `config/scbl/skins/`. It shows on that model's NPC.
+- [ ] Run `/scbl match` as a player. Both NPCs face each other at the start.
 
 ## 8. If something goes wrong
 
@@ -273,7 +309,13 @@ If the server misbehaves, remove them and test again.
 | `unknown model 'X'; the brain has: ...` | Use one of the listed ids. A player sees only "that model is not available to players". Add the id to `playerModels` to allow it. |
 | `team file missing: config/scbl/teams/X.txt` | Create the team file. A player sees only "that team was not found". |
 | `you must wait N s before your next challenge` | The cooldown. Wait, or lower `challengeCooldownSeconds`. |
+| The NPC has the default skin | The file name must equal the model key that fights: `KEY.png`, for example `claude-sonnet.png`. It is looked up in `config/scbl/skins/` of the server folder. It must be a valid 64 by 64 (or 64 by 32) PNG of 64 KB or less. The server log has the line `[scbl] skin for KEY not used: REASON`; search the log for `skin`. A challenge against a different model than the one with the file shows the default skin. |
 | A match ends with reason `stalled` | The battle made no progress. The server log shows `no new request for N s, ending` or `rejected 3 stall fallbacks in a row, ending the match`. Check the server log lines before it, then start the match again. |
+
+## Known issues
+
+- `/scbl challenge` freezes after the first turn on a live server (MOD-52). The cause was not found. Guards and `[scbl]` log lines were added. The match ends as `stalled` after 10 minutes.
+- NPC facing can drift (MOD-55). NPCs may not keep facing each other. Not yet seen working in a game.
 
 ## 9. Where the logs are
 

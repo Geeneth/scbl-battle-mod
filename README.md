@@ -23,10 +23,13 @@ The brain needs `SCBL_BRIDGE_SECRET` and refuses to start without it. Run outsid
 - `challenge <model> <team>`: any player battles a model; its NPC appears 4 blocks in front of you.
 - `stop [matchId]`: end one or all matches (op only).
 - `status`: list matches (op only).
+- `watch [matchId]`: any player spectates a running model-vs-model match. Not yet seen in a game: the spectator view was never watched live (see [docs/deploy.md](docs/deploy.md) section 6).
+
+**Known issues:** `/scbl challenge` is known to freeze after the first turn on a live server, and NPC facing can drift. See [Known issues](docs/deploy.md#known-issues).
 
 **Tests:** `scripts/test.sh` (fast), `scripts/smoke-match.sh` (needs `scripts/fetch-server.sh` first).
 
-**Manual human-challenge test (can't run headless):**
+**Manual human-challenge test (can't run headless).** `/scbl challenge` is known to freeze, see [Known issues](docs/deploy.md#known-issues):
 - [ ] Join with a healthy party, run `/scbl challenge random <team>`: an NPC appears 4 blocks away, facing you.
 - [ ] The battle runs; the NPC answers each turn without freezing the server.
 - [ ] Run the command again mid-battle: it is refused. Faint your whole party and run it: refused.
