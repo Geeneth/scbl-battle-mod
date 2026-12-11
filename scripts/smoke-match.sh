@@ -196,8 +196,30 @@ PY
 wait_log "$IDF cleaned up" 60
 echo "smoke: stub prompt facts ok ($IDF)"
 
+# ---- 5. MOD-17: a skin file in place; the match still finishes with a winner and no error lines ----
+mkdir -p config/scbl/skins
+python3 -I - config/scbl/skins/random.png <<'PY'
+import struct, sys, zlib
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+raw = b"".join(b"\x00" + b"\x40\x80\xc0\xff" * 64 for _ in range(64))  # 64x64 RGBA, one filter byte per row
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 6, 0, 0, 0))
+                              + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+PY
+SKIN_REFUSED_BEFORE=$(log_lines 'skin for random not used')
+send "scbl match random a random b"
+n=0; until [ "$(grep -c 'winner=' "$LOG")" -ge 6 ]; do
+  kill -0 "$PID" 2>/dev/null || fail "server exited in the skin match"
+  sleep 1; n=$((n + 1)); [ "$n" -ge 600 ] && fail "skin match never ended"
+done
+IDK=$(grep -o '\[scbl\] [^ ]* winner=' "$LOG" | sed -n 6p | cut -d' ' -f2)
+[ "$(log_lines '|error|')" = 0 ] || fail "skin match: |error| lines in the server log"
+[ "$(log_lines 'skin for random not used')" = "$SKIN_REFUSED_BEFORE" ] || fail "skin match: a valid skin was refused"
+wait_log "$IDK cleaned up" 60
+rm -f config/scbl/skins/random.png
+echo "smoke: skin match ok ($IDK)"
+
 stop_brain
 
 send stop
 for _ in $(seq 60); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
-echo "SMOKE PASS: booted in ~${waited}s, random vs random ended with a winner, brain-killed match ended too, stub prompt carries type facts"
+echo "SMOKE PASS: booted in ~${waited}s, random vs random ended with a winner, brain-killed match ended too, stub prompt carries type facts, a match with a skin file ended too"
