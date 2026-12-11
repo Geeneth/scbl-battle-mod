@@ -228,6 +228,7 @@ Each model's NPC can wear its own skin, so viewers can tell the bots apart. With
 | `/scbl challenge <model> <team>` | Any player | `/scbl challenge deepseek-flash-low a` |
 | `/scbl stop [matchId]` | Op | `/scbl stop` or `/scbl stop 2026-01-01T12-00-00_random-vs-random` |
 | `/scbl status` | Op | `/scbl status` |
+| `/scbl watch [matchId]` | Any player | `/scbl watch` or `/scbl watch 2026-01-01T12-00-00_random-vs-random` |
 
 - `match` pits two models against each other. From the console it uses the `arena` block. From a player it uses the player's position.
 - When a player starts a match, model A's NPC appears 3 blocks in front of the player and model B's 3 blocks behind, both facing the player and each other; a console match puts them 6 blocks apart on the x axis, also facing each other.
@@ -238,6 +239,7 @@ Each model's NPC can wear its own skin, so viewers can tell the bots apart. With
 - Players without op may use only the models in `playerModels`, and wait out the cooldown.
 - `stop` with no id ends every running match. With an id it ends that match.
 - `status` lists matches.
+- `watch` adds you as a spectator of a running model-vs-model match, through Cobblemon's own spectator route. With no id it picks the match if only one is running, and lists the ids if there are several. You cannot watch while in a battle of your own. You can only look: the command gives you no way to change the battle.
 
 Model ids are the keys in `brain/models.json`, for example `random`, `deepseek-flash-low`, `claude-sonnet`.
 `random` needs no API key.
