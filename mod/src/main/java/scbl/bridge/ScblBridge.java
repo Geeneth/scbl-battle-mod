@@ -188,16 +188,20 @@ public class ScblBridge implements ModInitializer {
         }
         ServerLevel level;
         Vec3 center;
+        Challenge.SeatPlacement placement;
         if (src.getEntity() instanceof net.minecraft.server.level.ServerPlayer p) {
             level = p.serverLevel();
             center = p.position();
+            placement = Challenge.playerMatch(center.x, center.z, p.getYRot());
         } else {
             level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(config.arena.dimension)));
             if (level == null) return fail(src, "unknown arena dimension " + config.arena.dimension);
             center = new Vec3(config.arena.x + 0.5, config.arena.y, config.arena.z + 0.5);
+            placement = Challenge.consoleMatch(center.x, center.z);
         }
         final ServerLevel arenaLevel = level;
         final Vec3 arena = center;
+        final Challenge.SeatPlacement place = placement;
         brain.health().whenComplete((models, err) -> server.execute(() -> {
             if (err != null) {
                 fail(src, "brain unreachable: " + err.getClass().getSimpleName()
@@ -210,7 +214,7 @@ public class ScblBridge implements ModInitializer {
                     fail(src, ChallengePolicy.unknownModelMessage(true, m, models.keySet()));
                     return;
                 }
-            for (ChunkPos c : Match.chunksFor(arena))
+            for (ChunkPos c : Match.chunksFor(arena, place))
                 for (Match m : MATCHES.values())
                     if (m.level == arenaLevel && m.chunks.contains(c)) {
                         fail(src, "arena chunk " + c + " is in use by match " + m.id);
@@ -219,7 +223,7 @@ public class ScblBridge implements ModInitializer {
             String id = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss"))
                     + "_" + modelA + "-vs-" + modelB;
             try {
-                Match.start(server, arenaLevel, arena, id, brain, config.deadlineMs, modelA, a, modelB, b);
+                Match.start(server, arenaLevel, arena, place, id, brain, config.deadlineMs, modelA, a, modelB, b);
                 say(src, "started " + id);
             } catch (RuntimeException e) {
                 fail(src, "could not start: " + e.getMessage());

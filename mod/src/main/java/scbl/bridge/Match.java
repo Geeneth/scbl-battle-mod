@@ -74,28 +74,31 @@ public final class Match {
         return new ChunkPos((int) Math.floor(p.x) >> 4, (int) Math.floor(p.z) >> 4);
     }
 
-    /** Chunks a match at this center would force: the arena center and both seats' chunks. */
-    public static Set<ChunkPos> chunksFor(Vec3 center) {
+    /** Chunks a match would force: the center (arena block or player) and both seats' chunks. */
+    public static Set<ChunkPos> chunksFor(Vec3 center, Challenge.SeatPlacement p) {
         Set<ChunkPos> s = new java.util.LinkedHashSet<>();
         s.add(chunkOf(center));
-        s.add(chunkOf(center.add(6, 0, 0)));
+        s.add(chunkOf(new Vec3(p.ax(), center.y, p.az())));
+        s.add(chunkOf(new Vec3(p.bx(), center.y, p.bz())));
         return s;
     }
 
-    /** Forces the arena chunks, spawns both seats 6 blocks apart, starts the battle and registers the match. */
-    public static Match start(MinecraftServer server, ServerLevel level, Vec3 center, String id, BrainClient brain,
+    /** Forces the chunks, spawns both seats at the placement (facing each other), starts the battle and registers the match. */
+    public static Match start(MinecraftServer server, ServerLevel level, Vec3 center, Challenge.SeatPlacement place, String id, BrainClient brain,
                               int deadlineMs, String modelA, List<BattlePokemon> teamA,
                               String modelB, List<BattlePokemon> teamB) throws IllegalStateException {
         Match m = new Match(id, server, level, brain, deadlineMs);
         try {
-            m.chunks.addAll(chunksFor(center));
+            m.chunks.addAll(chunksFor(center, place));
             // Spike rule: with nobody online vanilla stops ticking entities unless the chunk is force-loaded.
             for (ChunkPos c : m.chunks) level.setChunkForced(c.x, c.z, true);
             // Skin files are read here, once per model, as the match starts: never on the server tick loop.
             var skinA = Skins.load(ScblBridge.skinsDir(), modelA, ScblBridge.LOG::info);
             var skinB = modelB.equals(modelA) ? skinA : Skins.load(ScblBridge.skinsDir(), modelB, ScblBridge.LOG::info);
-            m.seats[0] = Seat.spawn(level, center, modelA, modelA, teamA, skinA);
-            m.seats[1] = Seat.spawn(level, center.add(6, 0, 0), modelB, modelB, teamB, skinB);
+            m.seats[0] = Seat.spawn(level, new Vec3(place.ax(), center.y, place.az()), modelA, modelA, teamA, skinA);
+            m.seats[0].getNpc().setYRot(place.ayaw());
+            m.seats[1] = Seat.spawn(level, new Vec3(place.bx(), center.y, place.bz()), modelB, modelB, teamB, skinB);
+            m.seats[1].getNpc().setYRot(place.byaw());
             var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),
                     new BattleSide(m.seats[0]), new BattleSide(m.seats[1]), false);
             if (!(result instanceof SuccessfulBattleStart s)) throw new IllegalStateException("battle did not start: " + result);

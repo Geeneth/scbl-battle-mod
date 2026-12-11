@@ -230,6 +230,7 @@ Each model's NPC can wear its own skin, so viewers can tell the bots apart. With
 | `/scbl status` | Op | `/scbl status` |
 
 - `match` pits two models against each other. From the console it uses the `arena` block. From a player it uses the player's position.
+- When a player starts a match, model A's NPC appears 3 blocks in front of the player and model B's 3 blocks behind, both facing the player and each other; a console match puts them 6 blocks apart on the x axis, also facing each other.
 - A console match always uses the `arena` block. In a void world there is no ground there, and the NPCs fall (`died: ... fell out of the world`). There are two fixes:
   - Run `/scbl match` as an op player standing on a block. A player match starts at the player.
   - Or build a floor, for example `/fill -15 64 -15 15 64 15 minecraft:stone`, and set `arena.y` one block above it (here `65`).
