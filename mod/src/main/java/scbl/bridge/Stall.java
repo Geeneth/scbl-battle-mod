@@ -71,6 +71,10 @@ final class Stall {
         return "[scbl] " + id + " human answered turn " + turn;
     }
 
+    static String humanChoiceSeenLine(String id, int turn) {
+        return "[scbl] " + id + " human choice seen turn=" + turn;
+    }
+
     static String waitingForHumanLine(String id, int turn) {
         return "[scbl] " + id + " waiting for human turn " + turn;
     }
