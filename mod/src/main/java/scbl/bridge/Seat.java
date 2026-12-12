@@ -42,7 +42,8 @@ public class Seat extends NPCBattleActor {
     public static Seat spawn(ServerLevel level, Vec3 pos, String modelId, String displayName, List<BattlePokemon> team,
                              Optional<Skins.Skin> skin) {
         NPCEntity npc = new NPCEntity(level);
-        npc.setNpc(NPCClasses.random());
+        npc.setNpc(NpcClassChoice.choose(NPCClasses.INSTANCE.getByName(NpcClassChoice.STANDARD_LOOKUP_NAME),
+                NPCClasses::random, ScblBridge.LOG::info));
         // The skin travels in the entity data, so no resource pack is needed. A failure keeps the default look.
         skin.ifPresent(s -> {
             try {
@@ -55,6 +56,11 @@ public class Seat extends NPCBattleActor {
         npc.setCustomName(Component.literal(displayName));
         level.addFreshEntity(npc);
         return new Seat(npc, team, modelId, displayName);
+    }
+
+    /** The id of the NPC class this seat got, for the spawn log line. */
+    public String npcClassId() {
+        return String.valueOf(getNpc().getNpc().getResourceIdentifier());
     }
 
     /** Spike rule: never answer on the server thread from here; Match's tick loop asks the brain. */

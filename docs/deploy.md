@@ -237,7 +237,7 @@ snorlax level=50
 
 ### Skins (optional)
 
-Each model's NPC can wear its own skin, so viewers can tell the bots apart. Without a skin file the NPC keeps its default look.
+Each model's NPC can wear its own skin, so viewers can tell the bots apart. Without a skin file the NPC keeps its default look. Every NPC uses Cobblemon's `cobblemon:standard` class (the only one with player-model skins), so a skin file shows every time. The server log has one line per seat at spawn: `[scbl] MATCH seat=0 npc class=cobblemon:standard`.
 
 - Put a PNG at `config/scbl/skins/KEY.png` in the server folder, where `KEY` is a key in `brain/models.json` (for example `claude-sonnet.png`).
 - `KEY` may only have letters, digits, `_` and `-`. Any other key is refused, so a model key can never point outside the folder.
@@ -309,7 +309,7 @@ These three cannot run headless. They need a person in the game:
 | `unknown model 'X'; the brain has: ...` | Use one of the listed ids. A player sees only "that model is not available to players". Add the id to `playerModels` to allow it. |
 | `team file missing: config/scbl/teams/X.txt` | Create the team file. A player sees only "that team was not found". |
 | `you must wait N s before your next challenge` | The cooldown. Wait, or lower `challengeCooldownSeconds`. |
-| The NPC has the default skin | The file name must equal the model key that fights: `KEY.png`, for example `claude-sonnet.png`. It is looked up in `config/scbl/skins/` of the server folder. It must be a valid 64 by 64 (or 64 by 32) PNG of 64 KB or less. The server log has the line `[scbl] skin for KEY not used: REASON`; search the log for `skin`. A challenge against a different model than the one with the file shows the default skin. |
+| The NPC has the default skin | The file name must equal the model key that fights: `KEY.png`, for example `claude-sonnet.png`. It is looked up in `config/scbl/skins/` of the server folder. It must be a valid 64 by 64 (or 64 by 32) PNG of 64 KB or less. The server log has the line `[scbl] skin for KEY not used: REASON`; search the log for `skin`. Also check the `npc class=` line for that seat: it must say `cobblemon:standard`; if the class was missing the log says `NPC class cobblemon:standard not found, using random` and the skin may not show. A challenge against a different model than the one with the file shows the default skin. |
 | A match ends with reason `stalled` | The battle made no progress. The server log shows `no new request for N s, ending` or `rejected 3 stall fallbacks in a row, ending the match`. Check the server log lines before it, then start the match again. |
 
 ## Known issues

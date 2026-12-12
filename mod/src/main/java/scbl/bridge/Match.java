@@ -92,8 +92,10 @@ public final class Match {
             var skinB = modelB.equals(modelA) ? skinA : Skins.load(ScblBridge.skinsDir(), modelB, ScblBridge.LOG::info);
             m.seats[0] = Seat.spawn(level, new Vec3(place.ax(), center.y, place.az()), modelA, modelA, teamA, skinA);
             m.seats[0].getNpc().setYRot(place.ayaw());
+            ScblBridge.LOG.info(NpcClassChoice.spawnLine(id, 0, m.seats[0].npcClassId()));
             m.seats[1] = Seat.spawn(level, new Vec3(place.bx(), center.y, place.bz()), modelB, modelB, teamB, skinB);
             m.seats[1].getNpc().setYRot(place.byaw());
+            ScblBridge.LOG.info(NpcClassChoice.spawnLine(id, 1, m.seats[1].npcClassId()));
             var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),
                     new BattleSide(m.seats[0]), new BattleSide(m.seats[1]), false);
             if (!(result instanceof SuccessfulBattleStart s)) throw new IllegalStateException("battle did not start: " + result);
@@ -122,6 +124,7 @@ public final class Match {
             // Skin file read here at match start, not on the tick loop.
             m.seats[0] = Seat.spawn(level, pos, model, model, team, Skins.load(ScblBridge.skinsDir(), model, ScblBridge.LOG::info));
             m.seats[0].getNpc().setYRot(Challenge.yawFacing(pos.x, pos.z, playerPos.x, playerPos.z));
+            ScblBridge.LOG.info(NpcClassChoice.spawnLine(id, 0, m.seats[0].npcClassId()));
             m.human = human;
             var result = BattleRegistry.startBattle(BattleFormat.Companion.getGEN_9_SINGLES(),
                     new BattleSide(m.seats[0]), new BattleSide(human), false);
