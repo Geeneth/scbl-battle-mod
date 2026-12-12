@@ -56,6 +56,7 @@ public final class Match {
     boolean finished;
     /** Human path (MOD-52): the human's current request, whether it has answered it, and when anything last happened. */
     private final HumanWatch humanWatch = new HumanWatch();
+    private final HumanState humanState = new HumanState();
     /** Non-op challenger whose active-challenge slot this match holds; freed in cleanup. */
     String challenger;
     String winner = "none";
@@ -189,6 +190,12 @@ public final class Match {
         List<String> lines = new ArrayList<>();
         boolean frozen = humanWatch.update(tick, r, r != null && r.getWait(), !human.getResponses().isEmpty(),
                 npcApplied(), lastProgressTick, id, turn(), lines);
+        Seat npc = seats[0];
+        ShowdownActionRequest nr = npc == null ? null : npc.getRequest();
+        humanState.update(tick, lastProgressTick, id, HumanState.values(turn(),
+                HumanState.reqKind(r != null, r != null && r.getWait()), human.getMustChoose(),
+                human.getResponses().size(), HumanState.reqKind(nr != null, nr != null && nr.getWait()),
+                npc != null && npc.getMustChoose(), npcApplied()), lines);
         for (String l : lines) ScblBridge.LOG.info(l);
         return frozen;
     }
