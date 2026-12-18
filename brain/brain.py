@@ -56,6 +56,21 @@ def check_params(models: dict) -> None:
             sys.exit(f"models.json: params of model {key!r} must not set {', '.join(bad)}; refusing to start")
 
 
+class HTTPStatusError(RuntimeError):
+    """A non-200 reply from the provider. Carries the status number only: never the body or headers."""
+
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
+RETRY_PAUSE_S = 1.0  # pause before the one retry of a 429 or 5xx reply
+
+
+def _retryable(status: int) -> bool:
+    return status == 429 or 500 <= status <= 599
+
+
 def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
     """POST to an OpenAI-compatible /chat/completions and return the reply text.
 
@@ -95,7 +110,7 @@ def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
         conn.request("POST", url.path + (f"?{url.query}" if url.query else ""), body=body, headers=headers)
         resp = conn.getresponse()
         if resp.status != 200:  # redirects are not followed (they would carry the key elsewhere)
-            raise RuntimeError(f"HTTP {resp.status}")
+            raise HTTPStatusError(resp.status)
         chunks = []
         while True:
             remaining = deadline - time.monotonic()
@@ -117,6 +132,23 @@ def call_model(cfg: dict, messages: list[dict], timeout_s: float) -> str:
         conn.close()
     _usage.value = data.get("usage")
     return data["choices"][0]["message"]["content"]
+
+
+def call_model_retry(cfg: dict, messages: list[dict], deadline: float, http_errors: list) -> str:
+    """call_model, retried once after RETRY_PAUSE_S on a 429 or 5xx reply if that still fits before deadline
+    (a time.monotonic() value). Each error status is appended to http_errors."""
+    for attempt in range(2):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("deadline passed")
+        try:
+            return call_model(cfg, messages, remaining)
+        except HTTPStatusError as e:
+            http_errors.append(e.status)
+            if attempt or not _retryable(e.status) or deadline - time.monotonic() <= RETRY_PAUSE_S:
+                raise
+            time.sleep(RETRY_PAUSE_S)
+    raise AssertionError("unreachable")
 
 
 def _safe_match_id(match_id) -> str:
@@ -268,12 +300,13 @@ def decide(body: dict) -> dict:
         record["prompt_sha"] = hashlib.sha256(json.dumps(messages).encode()).hexdigest()
         record["messages"] = messages  # what the model saw; the retry turn is appended below
         deadline = start + float(body.get("deadline_ms") or DEFAULT_DEADLINE_MS) / 1000
+        http_errors: list[int] = []
         try:
             for attempt in range(2):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError("deadline passed")
-                raw = call_model(cfg, messages, remaining)
+                raw = call_model_retry(cfg, messages, deadline, http_errors)
                 record["raw"] = raw if attempt == 0 else [record["raw"], raw]
                 record["usage"] = getattr(_usage, "value", None)
                 choice = parse_choice(raw, legal, move_aliases(request, options, body.get("move_data")))
@@ -288,8 +321,12 @@ def decide(body: dict) -> dict:
                          + '. Reply with only JSON: {"choice": "<one option>", "reasoning": "..."}'}]
                     record["messages"] = messages
         except Exception as e:  # any model failure falls back; type only, so no secret can leak
-            error = "deadline" if isinstance(e, TimeoutError) else type(e).__name__
+            # an HTTPStatusError's text is only "HTTP <status>", never the body
+            error = "deadline" if isinstance(e, TimeoutError) else str(e) if isinstance(e, HTTPStatusError) \
+                else type(e).__name__
             choice = None
+        if http_errors:
+            record["http_errors"] = http_errors
     if choice is None:
         choice, record["fallback"] = random.choice(legal), True
         record["reasoning"] = f"fallback: {error}" if error else "fallback: illegal reply twice"
