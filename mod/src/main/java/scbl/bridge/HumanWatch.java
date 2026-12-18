@@ -19,6 +19,7 @@ final class HumanWatch {
     private boolean reqWait;
     private boolean answered;
     private boolean answeredLogged;
+    private boolean choiceSeenLogged;
     private boolean waitLogged;
     private long quietSince;
 
@@ -31,27 +32,39 @@ final class HumanWatch {
         return answered;
     }
 
-    /** Adds log lines (exact text from Stall) to out; returns true when the match is frozen and should end as stalled. */
+    /**
+     * Adds log lines (exact text from Stall) to out; returns true when the match is frozen and should end as stalled.
+     * MOD-59: "answered" needs real evidence: responses on a choose request, or a choose request that turned into
+     * null/wait (Cobblemon dispatched it). Swapping one choose request for another (the opening request is replaced a
+     * second or two after the start) is not an answer. A null or wait request with no earlier choose request is not
+     * an answer either.
+     */
     boolean update(long tick, Object request, boolean wait, boolean hasResponses, boolean npcApplied,
             long lastProgressTick, String id, int turn, List<String> out) {
+        boolean real = request != null && !wait;
         if (request != req) {
-            if (req != null && !reqWait && !answeredLogged) out.add(Stall.humanAnsweredLine(id, reqTurn));
+            boolean prevReal = req != null && !reqWait;
+            boolean dispatched = prevReal && !real && !answeredLogged;
+            if (dispatched) out.add(Stall.humanAnsweredLine(id, reqTurn));
+            boolean carry = prevReal ? !real : answered && !real;
             req = request;
             reqTurn = turn;
             reqWait = wait;
-            answered = false;
-            answeredLogged = false;
+            answered = carry;
+            answeredLogged = dispatched || (carry && answeredLogged);
+            choiceSeenLogged = false;
             waitLogged = false;
             quietSince = tick;
         }
-        boolean seen = request == null || wait || hasResponses;
-        if (seen && !answered) {
+        if (real && hasResponses && !choiceSeenLogged) {
+            choiceSeenLogged = true;
+            out.add(Stall.humanChoiceSeenLine(id, turn));
+        }
+        if (real && hasResponses && !answered) {
             answered = true;
+            answeredLogged = true;
             quietSince = tick;
-            if (request != null && !wait) {
-                answeredLogged = true;
-                out.add(Stall.humanAnsweredLine(id, turn));
-            }
+            out.add(Stall.humanAnsweredLine(id, turn));
         }
         if (Stall.waitingForHuman(npcApplied, answered)) {
             if (!waitLogged) {

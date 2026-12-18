@@ -19,7 +19,8 @@ class HumanWatchTest {
         assertEquals(List.of("[scbl] m1 waiting for human turn 1"), out);
         out.clear();
         for (int t = 50; t < 60; t++) w.update(t, r1, false, true, true, 0, "m1", 1, out);
-        assertEquals(List.of("[scbl] m1 human answered turn 1"), out);
+        // MOD-59: the new "choice seen" line now comes with the answer
+        assertEquals(List.of("[scbl] m1 human choice seen turn=1", "[scbl] m1 human answered turn 1"), out);
         out.clear();
         w.update(60, r2, false, false, true, 60, "m1", 2, out); // next turn: waiting again, once
         w.update(61, r2, false, false, true, 60, "m1", 2, out);
@@ -71,5 +72,49 @@ class HumanWatchTest {
         assertTrue(HumanWatch.holdNpcFallback(true, false));
         assertFalse(HumanWatch.holdNpcFallback(true, true));
         assertFalse(HumanWatch.holdNpcFallback(false, false)); // model-vs-model is unchanged
+    }
+
+    @Test
+    void openingRequestSwapIsNotAnAnswer() {
+        HumanWatch w = new HumanWatch();
+        List<String> out = new ArrayList<>();
+        w.update(1, r1, false, false, true, 0, "m1", 0, out);
+        w.update(30, r2, false, false, true, 0, "m1", 0, out); // Cobblemon replaced the opening request
+        w.update(60, r2, false, false, true, 0, "m1", 0, out);
+        assertFalse(w.answered());
+        assertFalse(out.stream().anyMatch(l -> l.contains("answered") || l.contains("choice seen")));
+    }
+
+    @Test
+    void realResponsesLogChoiceSeenAndAnsweredExactlyOnce() {
+        HumanWatch w = new HumanWatch();
+        List<String> out = new ArrayList<>();
+        w.update(1, r1, false, false, true, 0, "m1", 0, out);
+        w.update(30, r2, false, false, true, 0, "m1", 0, out);
+        out.clear();
+        for (int t = 40; t < 50; t++) w.update(t, r2, false, true, true, 0, "m1", 0, out);
+        w.update(60, null, false, false, true, 0, "m1", 0, out); // dispatched afterwards: no second line
+        assertEquals(List.of("[scbl] m1 human choice seen turn=0", "[scbl] m1 human answered turn 0"), out);
+    }
+
+    @Test
+    void nullOrWaitWithoutEarlierChooseRequestIsNotAnAnswer() {
+        HumanWatch w = new HumanWatch();
+        List<String> out = new ArrayList<>();
+        w.update(1, null, false, false, true, 0, "m1", 0, out);
+        w.update(2, r1, true, false, true, 0, "m1", 0, out);
+        assertFalse(w.answered());
+        assertFalse(out.stream().anyMatch(l -> l.contains("answered")));
+    }
+
+    @Test
+    void chooseTurningIntoWaitCountsAsAnswered() {
+        HumanWatch w = new HumanWatch();
+        List<String> out = new ArrayList<>();
+        w.update(1, r1, false, false, true, 0, "m1", 1, out);
+        out.clear();
+        w.update(2, r2, true, false, true, 0, "m1", 1, out);
+        assertEquals(List.of("[scbl] m1 human answered turn 1"), out);
+        assertTrue(w.answered());
     }
 }

@@ -9,6 +9,7 @@ class HumanStallTest {
     @Test
     void logLinesHaveExactText() {
         assertEquals("[scbl] m1 human answered turn 3", Stall.humanAnsweredLine("m1", 3));
+        assertEquals("[scbl] m1 human choice seen turn=3", Stall.humanChoiceSeenLine("m1", 3));
         assertEquals("[scbl] m1 waiting for human turn 3", Stall.waitingForHumanLine("m1", 3));
         assertEquals("[scbl] m1 p1 answer applied turn 3", Stall.npcAppliedLine("m1", "p1", 3));
     }
